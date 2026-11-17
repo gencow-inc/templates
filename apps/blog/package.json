@@ -1,0 +1,43 @@
+{
+  "name": "blog",
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/openai": "^3.0.0",
+    "@ai-sdk/provider": "^3.0.0",
+    "@ai-sdk/provider-utils": "^4.0.0",
+    "@electric-sql/pglite": "^0.4.5",
+    "@gencow/client": "0.2.7",
+    "@gencow/core": "0.1.45",
+    "@gencow/react": "0.2.7",
+    "@vitejs/plugin-react": "^6.0.3",
+    "ai": "^6.0.0",
+    "better-auth": "^1.6.9",
+    "dompurify": "^3.2.6",
+    "drizzle-kit": "^1.0.0-rc.4 || ^1.0.0",
+    "drizzle-orm": "^1.0.0-rc.4 || ^1.0.0",
+    "gencow": "0.1.246",
+    "hono": "^4.12.18",
+    "marked": "^16.4.1",
+    "postgres": "^3.4.9",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "vite": "^8.1.4",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "codegen": "gencow codegen",
+    "dev": "gencow dev",
+    "web:dev": "vite --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json && vite build",
+    "db:generate": "gencow db:generate"
+  },
+  "packageManager": "pnpm@10.33.0"
+}

@@ -1,0 +1,4 @@
+/.well-known/oauth-protected-resource /oauth-meta/resource.json 200
+/.well-known/oauth-authorization-server/api/oauth /oauth-meta/as.json 200
+/.well-known/* /404.html 404
+/* /index.html 200
