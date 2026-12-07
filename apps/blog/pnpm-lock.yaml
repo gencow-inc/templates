@@ -21,14 +21,14 @@ importers:
         specifier: ^0.4.5
         version: 0.4.6
       '@gencow/client':
-        specifier: 0.2.7
-        version: 0.2.7(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+        specifier: 0.2.10
+        version: 0.2.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       '@gencow/core':
         specifier: 0.1.45
         version: 0.1.45(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(hono@4.13.18)
       '@gencow/react':
-        specifier: 0.2.7
-        version: 0.2.7(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.2.10
+        version: 0.2.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@vitejs/plugin-react':
         specifier: ^6.0.3
         version: 6.3.0(vite@8.3.8(@types/node@24.19.2)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.8.1))
@@ -512,10 +512,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@gencow/client@0.2.7':
-    resolution: {integrity: sha512-jfvD1t2bf61oI6mvFbPUi7t5wNphDRQ4CJQ89+zoS8q/QRXcKVYVUC+4yRXJUYhwSAMJi8BITZ8inJT5mG9i8w==}
+  '@gencow/client@0.2.10':
+    resolution: {integrity: sha512-Zl9jdi6B1BEnpMvvBUyLNPtXHYhv2XZyb4btCUsjuILjz2ceBzWCPWcpgTPBK1H40wCSmQJqSj1EXaDGds1zaQ==}
     peerDependencies:
-      better-auth: ^1.6.9
+      better-auth: ^1.7.11
 
   '@gencow/core@0.1.45':
     resolution: {integrity: sha512-QhydffMMYzHS+8uT6jx7utsTEnSi9gBxdhAFhZ7UTH2YsHYm6syNfLzaHPCuPaktiNch5mbS3QH7PJv2TOZNeg==}
@@ -526,8 +526,8 @@ packages:
   '@gencow/migration-contract@0.1.21':
     resolution: {integrity: sha512-jQYAVrG6vVY8uPzKfug3mfSGep4HXhmhddFmF31sOJaPrpkvoPuhhhFSKqs/2rXnXUAZn9mitWnekf3g6u7T2Q==}
 
-  '@gencow/react@0.2.7':
-    resolution: {integrity: sha512-wYVzXc0UxwIBry7OTo25o6iqEf7oYAZnxhV351go8FPJ0hnYq/wmgkxE76grPpECtyl0xqgqvyxJ9gtzfF7+jw==}
+  '@gencow/react@0.2.10':
+    resolution: {integrity: sha512-8axyD28Rl+a5nBR+dxDRz3dfLER4KeZmo5j4DnBG41TFJ3KoaIrbfaG/6+cIqfn1xD2ccEolDzMWSFLMgXCOGg==}
     peerDependencies:
       react: '>=18'
 
@@ -2040,7 +2040,7 @@ snapshots:
   '@esbuild/win32-x64@0.27.7':
     optional: true
 
-  '@gencow/client@0.2.7(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
+  '@gencow/client@0.2.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
     dependencies:
       better-auth: 1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
@@ -2054,9 +2054,9 @@ snapshots:
     dependencies:
       yaml: 2.8.1
 
-  '@gencow/react@0.2.7(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@gencow/react@0.2.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@gencow/client': 0.2.7(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+      '@gencow/client': 0.2.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5-ab785fc(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       react: 19.3.1
     transitivePeerDependencies:
       - better-auth
