@@ -114,3 +114,39 @@ test("변환 실패: 다시 해도 같은 것은 이유를 정하고, 일시 오
   ], ["corrupt", "unreadable_pdf", "unreadable_pdf", "convert_empty", "too_large", "unsupported"]);
   for (const code of ["DOCUMENT_PROVIDER_ERROR", "DOCUMENT_PROVIDER_TIMEOUT", "DOCUMENT_CONVERT_UNAVAILABLE", ""]) assert.equal(conversionFailure("docx", err(code, "일시 오류")), null, code);
 });
+
+const htmlTable = (rows: number, cell = "내용") => `<table>\n<tr><th>구분</th><th>${cell}</th></tr>\n${Array.from({ length: rows }, (_x, i) => `<tr><td>항목 ${i}</td><td>${i * 100}원 ${cell}을 설명하는 칸입니다</td></tr>`).join("\n")}\n</table>`;
+
+test("표는 상한의 2배까지는 한 조각으로 두고, 파이프 표도 같다", () => {
+  // 상한을 넘지만 2배 안인 표
+  let n = 5, html = htmlTable(n);
+  while (estimateTokens(html) <= CHUNK_MAX_TOKENS * 1.2) html = htmlTable(++n);
+  assert.ok(estimateTokens(html) <= CHUNK_MAX_TOKENS * 2);
+  const parts = chunkText(`앞 설명이다.\n\n${html}\n\n뒤 설명이다.`);
+  assert.deepEqual(parts.map((c) => c.text.startsWith("<table>")), [false, true, false], "표 하나가 한 조각");
+  assert.equal(parts[1].text, html);
+  const pipe = ["품목 | 값", ...Array.from({ length: 70 }, (_x, i) => `품목 번호 ${i} | ${i * 1000}원`)].join("\n");
+  assert.ok(estimateTokens(pipe) > CHUNK_MAX_TOKENS && estimateTokens(pipe) <= CHUNK_MAX_TOKENS * 2, `${estimateTokens(pipe)}`);
+  assert.equal(chunkText(pipe).length, 1);
+});
+
+test("HTML 표: 안의 빈 줄과 # 줄은 표 안이고, 큰 표는 행 단위로 나누며 머리 행을 되풀이한다", () => {
+  const withBlank = `<table>\n<tr><td>가</td>\n\n<td># 번호가 아니다</td></tr>\n</table>\n\n다음 글`;
+  const small = chunkText(withBlank);
+  assert.equal(small.length, 1, "작은 표와 뒤의 글은 한 조각");
+  assert.ok(small[0].text.startsWith("<table>\n<tr><td>가</td>\n\n<td># 번호가 아니다</td></tr>\n</table>"), "표 안의 빈 줄이 표를 끊지 않는다");
+  assert.deepEqual(small[0].sectionRef.path, [], "표 안의 #은 제목이 아니다");
+  const big = htmlTable(300);
+  assert.ok(estimateTokens(big) > CHUNK_MAX_TOKENS * 2);
+  const parts = chunkText(big);
+  assert.ok(parts.length > 2);
+  for (const c of parts) {
+    assert.ok(c.text.startsWith("<table>\n<tr><th>구분</th>") && c.text.endsWith("</table>"), "조각마다 머리 행과 table");
+    assert.equal((c.text.match(/<tr/g) ?? []).length, (c.text.match(/<\/tr>/g) ?? []).length, "행이 중간에서 잘리지 않는다");
+    assert.ok(estimateTokens(c.text) <= CHUNK_MAX_TOKENS + 2, `${estimateTokens(c.text)}`);
+  }
+  const text = parts.map((c) => c.text).join("\n");
+  for (let i = 0; i < 300; i++) assert.ok(text.includes(`<td>항목 ${i}</td>`), `행 ${i}`);
+  // 닫는 태그가 없는 표(글이 잘린 경우)도 표로 담는다
+  assert.equal(chunkText("<table>\n<tr><td>가</td><td>나</td></tr>\n<tr><td>다").length, 1);
+});

@@ -2,11 +2,13 @@
  * gencow/lib/chunk.ts — 추출한 글을 조각으로 나눈다. 순수 함수다.
  *  - 제목(`#`~`######`)을 섹션 경계로 삼고, 조각이 섹션을 넘지 않게 한다. 조각마다 섹션 제목 경로와 문서 안의 글자 범위를 남긴다(인용이 이 위치를 가리킨다).
  *  - 조각 상한은 CHUNK_MAX_TOKENS(추정값), 겹침은 없다. 문단을 쪼개지 않고 담되, 상한보다 긴 문단은 문장·줄 단위로 나눈다.
+ *  - 표는 한 덩어리로 본다: 연속한 ` | ` 줄, 그리고 `<table>…</table>`(HWP·DOCX 변환 결과. 안의 빈 줄과 `#`로 시작하는 줄도 표 안이다).
+ *    상한의 `CHUNK_TABLE_FACTOR`배까지는 쪼개지 않고 한 조각으로 둔다. 그보다 크면 줄(HTML은 `<tr>`) 단위로 나누고 첫 줄(머리)을 조각마다 되풀이한다.
  *  - 표(연속한 ` | ` 줄)는 모든 줄을 담는다(분량은 문서의 글자 상한이 막는다). 표가 여러 조각으로 나뉘면 첫 줄(머리 줄)을 조각마다 되풀이한다.
  *    머리 줄이 조각 상한의 1/4을 넘으면 되풀이하지 않는다(조각이 줄 수만큼 늘어 임베딩이 몇 배가 된다).
  *  - 조각 본문에는 문서 제목을 붙이지 않는다. 임베딩을 만들 때만 `embedInput`으로 제목과 섹션 경로를 앞에 붙인다.
  */
-import { CHUNK_MAX_TOKENS } from "../constants";
+import { CHUNK_MAX_TOKENS, CHUNK_TABLE_FACTOR } from "../constants";
 
 export type SectionRef = { path: string[]; start: number; end: number };
 export type Chunk = { ordinal: number; sectionRef: SectionRef; text: string };
@@ -18,7 +20,7 @@ export function estimateTokens(s: string): number {
   return Math.ceil(cjk * 1.05 + (s.length - cjk) / 4);
 }
 
-type Block = { text: string; start: number; end: number; table?: boolean };
+type Block = { text: string; start: number; end: number; table?: boolean; html?: boolean };
 const isTableLine = (l: string) => / \| /.test(l) || /^\|.*\|$/.test(l.trim());
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*$/;
 
@@ -58,9 +60,23 @@ export function chunkText(text: string, opts: { maxTokens?: number } = {}): Chun
   const flush = () => { emit(pending, pendingPath); pending = []; };
   const add = (b: Block) => {
     const size = estimateTokens(b.text);
+    if (b.table && size > max && size <= max * CHUNK_TABLE_FACTOR) { flush(); emit([b], path); return; } // 표는 조금 크더라도 한 조각으로
     if (size > max) {
       flush();
-      if (b.table) { // 표: 줄 단위로 채우고 머리 줄을 되풀이한다
+      if (b.html) { // HTML 표: `<tr>` 단위로 채우고 머리 행을 되풀이한다. 조각마다 `<table>`로 감싼다
+        const trs: string[] = b.text.match(/<tr\b[\s\S]*?<\/tr>/gi) ?? [];
+        if (trs.length < 2) { for (const part of splitLong(b.text, b.start, max)) emit([part], path); return; }
+        const head = estimateTokens(trs[0] ?? "") <= max / 4 ? trs.slice(0, 1) : [];
+        const wrap = (rs: string[]) => `<table>\n${rs.join("\n")}\n</table>`;
+        let cur: string[] = [...head];
+        const out = () => { if (cur.length > head.length) emit([{ text: wrap(cur), start: b.start, end: b.end }], path); cur = [...head]; };
+        for (const r of trs.slice(head.length)) {
+          if (estimateTokens(r) > max) { out(); for (const part of splitLong(r, b.start, max)) emit([part], path); continue; } // 한 행이 상한보다 길다
+          if (cur.length > head.length && estimateTokens(wrap([...cur, r])) > max) out();
+          cur.push(r);
+        }
+        out();
+      } else if (b.table) { // 표: 줄 단위로 채우고 머리 줄을 되풀이한다
         const lines = b.text.split("\n");
         const head = lines.length > 1 && estimateTokens(lines[0]) <= max / 4 ? [lines[0]] : [];
         let cur: string[] = [...head];
@@ -89,8 +105,18 @@ export function chunkText(text: string, opts: { maxTokens?: number } = {}): Chun
     if (t) add({ text: t, start: paraStart, end: endPos, table });
     para = []; table = false;
   };
+  const opens = (l: string) => (l.match(/<table\b/gi) ?? []).length - (l.match(/<\/table>/gi) ?? []).length;
+  let html: { lines: string[]; start: number; depth: number } | null = null;
+  const closeHtml = (endPos: number) => { if (html) add({ text: html.lines.join("\n").trim(), start: html.start, end: endPos, table: true, html: true }); html = null; };
   for (const line of lines) {
     const lineStart = pos; pos += line.length + 1;
+    if (html) { html.lines.push(line); html.depth += opens(line); if (html.depth <= 0) closeHtml(pos - 1); continue; } // 표 안은 빈 줄과 `#` 줄도 그대로 담는다
+    if (/<table\b/i.test(line)) {
+      closePara(lineStart);
+      html = { lines: [line], start: lineStart, depth: opens(line) };
+      if (html.depth <= 0) closeHtml(pos - 1);
+      continue;
+    }
     const h = HEADING.exec(line);
     if (h) {
       closePara(lineStart); flush();
@@ -106,7 +132,7 @@ export function chunkText(text: string, opts: { maxTokens?: number } = {}): Chun
     if (!para.length) { paraStart = lineStart; table = tl; }
     para.push(line);
   }
-  closePara(text.length); flush();
+  closeHtml(text.length); closePara(text.length); flush();
   return chunks.map((c, i) => ({ ...c, ordinal: i, sectionRef: { ...c.sectionRef, path: c.sectionRef.path.filter(Boolean) } }));
 }
 
