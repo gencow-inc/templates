@@ -95,6 +95,9 @@ function PagesOf({ agentId, sourceId, onApplied }: Props) {
     const failed = progress.status === "failed";
     if (await wrap(() => act(failed ? "source_retry" : "web_resync", { agentId, sourceId }), "다시 읽습니다.")) reset();
   };
+  const cancel = async () => {
+    if (await wrap(() => act("web_cancel", { agentId, sourceId }), "읽기를 취소했습니다.")) reset();
+  };
   const decide = async (accept: boolean) => {
     const done = accept ? "다시 읽은 결과를 적용했습니다." : "적용하지 않았습니다. 전에 읽은 내용을 그대로 씁니다.";
     if (await wrap(() => act("web_resync_confirm", { agentId, sourceId, apply: accept }), done)) reset();
@@ -135,7 +138,7 @@ function PagesOf({ agentId, sourceId, onApplied }: Props) {
         </section>
       )}
 
-      {busy && <ReadingNote progress={progress} />}
+      {busy && <ReadingNote progress={progress} canceling={acting} onCancel={() => void cancel()} />}
       {progress.errorText && !busy && <ErrorNote error={progress.errorText} />}
       {progress.capped && <Note tone="warning">쪽 상한({WEB_MAX_PAGES}쪽)에서 멈췄습니다. 더 있는 쪽은 읽지 않았습니다. 넣을 경로나 뺄 경로로 범위를 좁혀 다시 찾을 수 있습니다.</Note>}
       {confirm && !busy && (
@@ -196,11 +199,12 @@ function PagesOf({ agentId, sourceId, onApplied }: Props) {
   );
 }
 
-function ReadingNote({ progress }: { progress: WebPages["progress"] }) {
+function ReadingNote({ progress, onCancel, canceling }: { progress: WebPages["progress"]; onCancel: () => void; canceling: boolean }) {
   return (
     <div className="rounded-lg border bg-card p-3">
       <Loading>{progress.discovering ? `쪽을 읽는 중… ${fmtNum(progress.read)}쪽 읽음 (찾은 주소 ${fmtNum(progress.found)}개)` : "고른 쪽을 색인하는 중…"}</Loading>
       <p className={`${SMALL} mt-1`}>{progress.discovering ? "쪽을 차례로 읽어 오래 걸릴 수 있습니다. 이 창을 닫아도 계속 읽습니다." : "이 창을 닫아도 계속합니다."} 읽는 동안에는 쪽을 고를 수 없습니다.</p>
+      {progress.discovering && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={canceling} onClick={onCancel}>{canceling ? "취소하는 중…" : "읽기 취소"}</Button>}
     </div>
   );
 }

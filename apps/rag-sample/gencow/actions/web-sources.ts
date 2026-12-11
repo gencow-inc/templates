@@ -11,7 +11,7 @@ import { AppError, invalid, notFound } from "../lib/errors";
 import { webEnabled } from "../lib/features";
 import { cleanName, iso } from "../lib/pure";
 import { enqueueIngest, refreshSource } from "../lib/ingest";
-import { applyRun, discardStaged, enqueueWeb, excludePage, hasPending, nextKind, pageRows, publicState, reasonText, startRun, WEB_ERROR_TEXT, type WebConfig } from "../lib/web/collect";
+import { applyRun, cancelRun, discardStaged, enqueueWeb, excludePage, hasPending, nextKind, pageRows, publicState, reasonText, startRun, WEB_ERROR_TEXT, type WebConfig } from "../lib/web/collect";
 import { cleanRules, shortUrl, startUrlOf } from "../lib/web/links";
 import { teamAgent } from "../lib/data/team";
 import type { VerifiedAgentId } from "../lib/data/types";
@@ -227,6 +227,22 @@ defineAction({
       return next;
     });
     await enqueueWeb(ctx.db, ctx.scheduler, id, i.sourceId, kind, at);
+    return { ok: true };
+  },
+});
+
+// ── 읽는 중 취소 ────────────────────────────
+defineAction({
+  name: "web_cancel", kind: "write", verb: "source.write", input: ONE,
+  async handler(ctx, actor, i) {
+    const { id } = await teamAgent(ctx, actor, i.agentId, "source.write");
+    assertWeb();
+    const now = new Date(nowOf(ctx));
+    await ctx.db.transaction(async (tx: any) => {
+      const { s, cfg } = await lockWeb(tx, id, i.sourceId);
+      if (!cfg.collecting) throw new AppError("CONFLICT", s.status === "queued" || s.status === "processing" ? "쪽을 읽는 중일 때만 취소할 수 있습니다." : "읽고 있지 않습니다.");
+      await cancelRun(tx, s.id, now);
+    });
     return { ok: true };
   },
 });
