@@ -13,6 +13,7 @@ import { setQuery, useAct } from "../../lib/hooks";
 import { fmtTime } from "../../lib/format";
 import { CHANNEL_LABEL } from "../../lib/labels";
 import { STATE_LABEL, whoText, type ConversationDetail, type ThreadMessage } from "./types";
+import { readableUrl } from "@/lib/readable-url";
 
 const ERROR_LABEL: Record<string, string> = { credit: "AI 크레딧이 부족해 답을 만들지 못했습니다." };
 
@@ -86,7 +87,7 @@ function Answer({ m, active, onOpenQa }: { m: ThreadMessage; active: boolean; on
             {m.evidence.map((e) => (
               <li key={e.no} className="rounded-lg border bg-card p-2 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5"><span className="tabular-nums">[{e.no}]</span><span className="min-w-0 font-semibold break-words">{e.title}</span><Badge variant={e.cited ? "success" : "muted"}>{e.cited ? "답에 씀" : "쓰지 않음"}</Badge></div>
-                {e.url && /^https?:\/\//i.test(e.url) && <a href={e.url} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline underline-offset-2">{e.url}</a>}
+                {e.url && /^https?:\/\//i.test(e.url) && <a href={e.url} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline underline-offset-2">{readableUrl(e.url)}</a>}
                 <div className="mt-1 break-words text-muted-foreground">{e.excerpt ? <EvidenceText text={e.excerpt} /> : "자료가 바뀌어 제목만 남았습니다."}</div>
               </li>
             ))}
