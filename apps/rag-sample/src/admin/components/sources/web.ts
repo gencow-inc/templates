@@ -23,6 +23,8 @@ const decode = (s: string) => { try { return decodeURI(s); } catch { return s; }
 export function pathLabel(url: string): string {
   try { const u = new URL(url); return decode(`${u.pathname}${u.search}${u.hash}`); } catch { return url; }
 }
+/** 자료 이름: 주소로 만든 이름에 %EC…처럼 인코딩된 한글이 있으면 풀어서 보인다 */
+export const readableTitle = decode;
 /** 주소 검색: 저장된 주소, 풀어 쓴 주소, 쪽 제목을 본다 */
 export function matches(item: WebPageItem, q: string): boolean {
   const needle = q.trim().toLowerCase();

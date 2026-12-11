@@ -12,7 +12,7 @@ import { ErrorNote, Note, SMALL } from "../ui";
 import { Segmented, SwitchRow } from "../forms";
 import { errText, useAct } from "../../lib/hooks";
 import { PUBLIC_WARNING } from "./status";
-import { MODE_LABEL, type WebOptions } from "./web";
+import { MODE_LABEL, readableTitle, type WebOptions } from "./web";
 
 const MODES = [{ value: "crawl", label: MODE_LABEL.crawl }, { value: "page", label: MODE_LABEL.page }];
 const linesOf = (text: string) => text.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -52,7 +52,7 @@ export function WebOptionsForm({ agentId, sourceId, initial, disabled, disabledR
       <Segmented label="읽는 방식" value={mode} options={MODES} onChange={(v) => setMode(v as WebOptions["mode"])} />
       <Field>
         <FieldLabel htmlFor={`${id}-url`}>시작 주소</FieldLabel>
-        <Input id={`${id}-url`} required inputMode="url" autoComplete="off" spellCheck={false} maxLength={WEB_URL_MAX} placeholder="https://www.example.com/help" className="font-mono" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <Input id={`${id}-url`} required inputMode="url" autoComplete="off" spellCheck={false} maxLength={WEB_URL_MAX} placeholder="https://www.example.com/help" className="font-mono" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => setUrl((v) => readableTitle(v.trim()))} />
         <FieldDescription>{crawl ? "이 주소부터 쪽 안의 링크를 따라갑니다. 시작 주소와 같은 호스트만 읽습니다." : "이 주소의 쪽 하나만 읽습니다."}</FieldDescription>
       </Field>
       {crawl && (
