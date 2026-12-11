@@ -7,7 +7,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { WEB_MAX_PAGES, WEB_RULES_MAX, WEB_URL_MAX } from "../../../../gencow/constants";
+import { WEB_DEPTH_MAX, WEB_MAX_PAGES, WEB_RULES_MAX, WEB_URL_MAX } from "../../../../gencow/constants";
 import { ErrorNote, Note, SMALL } from "../ui";
 import { Segmented, SwitchRow } from "../forms";
 import { errText, useAct } from "../../lib/hooks";
@@ -26,6 +26,7 @@ export function WebOptionsForm({ agentId, sourceId, initial, disabled, disabledR
   const [url, setUrl] = useState(initial?.url ?? "");
   const [include, setInclude] = useState(initial?.include.join("\n") ?? ""), [exclude, setExclude] = useState(initial?.exclude.join("\n") ?? "");
   const [includeQuery, setIncludeQuery] = useState(initial?.includeQuery ?? false);
+  const [depth, setDepth] = useState(String(initial?.depth ?? 0));
   const [browser, setBrowser] = useState(initial?.render === "always");
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -41,7 +42,7 @@ export function WebOptionsForm({ agentId, sourceId, initial, disabled, disabledR
     setBusy(true); setError(null);
     try {
       const r = await act<{ sourceId: number }>("web_discover", {
-        agentId, ...(sourceId === undefined ? {} : { sourceId }), mode, url: url.trim(), ...rules, includeQuery, render: browser ? "always" : "auto",
+        agentId, ...(sourceId === undefined ? {} : { sourceId }), mode, url: url.trim(), ...rules, includeQuery, render: browser ? "always" : "auto", ...(crawl && Number(depth) > 0 ? { depth: Number(depth) } : {}),
       });
       onStarted(r.sourceId);
     } catch (err) { setError(errText(err)); } finally { setBusy(false); }
@@ -71,6 +72,10 @@ export function WebOptionsForm({ agentId, sourceId, initial, disabled, disabledR
             <code className={CODE}>*</code>는 아무 글자나 뜻합니다. 시작 <code className={CODE}>/help/*</code>, 끝 <code className={CODE}>*/print</code>, 포함 <code className={CODE}>*event*</code>, 정확히 <code className={CODE}>/help</code>. 정규식은 받지 않습니다. 넣을 경로가 비면 모두 넣고, 뺄 경로가 우선합니다. 시작 주소는 규칙과 상관없이 읽습니다.
           </p>
           {ruleProblem && <p role="alert" className="text-xs text-danger">{ruleProblem}</p>}
+          <div className="space-y-1.5">
+            <Segmented label="링크 따라갈 깊이" value={depth} options={[{ value: "0", label: "제한 없음" }, ...Array.from({ length: WEB_DEPTH_MAX }, (_, i) => ({ value: String(i + 1), label: `${i + 1}단계` }))]} onChange={setDepth} />
+            <p className={SMALL}>시작 쪽에서 링크를 몇 번까지 따라갈지 정합니다. <b>1단계</b>는 시작 쪽과 그 쪽에 걸린 쪽까지입니다. 정하면 사이트맵은 보지 않고 링크만 따라갑니다. 제한 없음은 쪽 상한까지 읽습니다.</p>
+          </div>
           <SwitchRow label="질의 문자열 구분" description="켜면 ? 뒤가 다른 주소를 서로 다른 쪽으로 읽습니다." checked={includeQuery} onChange={setIncludeQuery} />
         </>
       )}

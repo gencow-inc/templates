@@ -6,7 +6,7 @@
 import { and, asc, count, eq, ilike, ne, or, sql, type SQL } from "drizzle-orm";
 import { agents, documents, sources } from "../schema";
 import { agentCharLimit } from "../lib/char-limit";
-import { TITLE_MAX, WEB_MAX_PAGES, WEB_PAGE_TAB_SIZE, WEB_RULES_MAX, WEB_URL_MAX } from "../constants";
+import { TITLE_MAX, WEB_DEPTH_MAX, WEB_MAX_PAGES, WEB_PAGE_TAB_SIZE, WEB_RULES_MAX, WEB_URL_MAX } from "../constants";
 import { AppError, invalid, notFound } from "../lib/errors";
 import { webEnabled } from "../lib/features";
 import { cleanName, iso } from "../lib/pure";
@@ -44,14 +44,14 @@ defineAction({
   input: S.obj({
     agentId: S.int(), sourceId: S.int(), mode: S.enm(["page", "crawl"]), url: S.str({ maxLength: WEB_URL_MAX }),
     include: S.arr(S.str({ maxLength: WEB_URL_MAX }), { maxItems: WEB_RULES_MAX }), exclude: S.arr(S.str({ maxLength: WEB_URL_MAX }), { maxItems: WEB_RULES_MAX }),
-    includeQuery: S.bool(), render: S.enm(["auto", "always"]),
+    includeQuery: S.bool(), render: S.enm(["auto", "always"]), depth: S.int({ minimum: 1, maximum: WEB_DEPTH_MAX }),
   }, ["agentId", "mode", "url", "include", "exclude", "includeQuery", "render"]),
-  async handler(ctx, actor, i: { agentId: number; sourceId?: number; mode: "page" | "crawl"; url: string; include: string[]; exclude: string[]; includeQuery: boolean; render: "auto" | "always" }) {
+  async handler(ctx, actor, i: { agentId: number; sourceId?: number; mode: "page" | "crawl"; url: string; include: string[]; exclude: string[]; includeQuery: boolean; render: "auto" | "always"; depth?: number }) {
     const { id } = await teamAgent(ctx, actor, i.agentId, "source.write");
     assertWeb();
     const url = startUrlOf(i.url);
     if (!url) throw new AppError("URL_NOT_ALLOWED");
-    const options: WebConfig = { mode: i.mode, url, include: cleanRules(i.include), exclude: cleanRules(i.exclude), includeQuery: i.includeQuery, render: i.render };
+    const options: WebConfig = { mode: i.mode, url, include: cleanRules(i.include), exclude: cleanRules(i.exclude), includeQuery: i.includeQuery, render: i.render, depth: i.mode === "crawl" && i.depth ? i.depth : null };
     const at = nowOf(ctx), now = new Date(at);
     const sourceId: number = await ctx.db.transaction(async (tx: any) => {
       const [agent] = await tx.select({ deletedAt: agents.deletedAt }).from(agents).where(eq(agents.id, id)).for("no key update");
@@ -134,7 +134,7 @@ defineAction({
       }),
       total: Number(total), page, pageSize: WEB_PAGE_TAB_SIZE,
       tabs: { ok: Number(tabs.ok), failed: Number(tabs.failed), excluded: Number(tabs.excluded) },
-      config: { mode: cfg.mode, url: cfg.url, include: cfg.include ?? [], exclude: cfg.exclude ?? [], includeQuery: !!cfg.includeQuery, render: cfg.render ?? "auto" },
+      config: { mode: cfg.mode, url: cfg.url, include: cfg.include ?? [], exclude: cfg.exclude ?? [], includeQuery: !!cfg.includeQuery, render: cfg.render ?? "auto", depth: cfg.depth ?? null },
       progress: {
         status: s.status, discovering: !!cfg.collecting, read: cfg.progress?.read ?? 0, found: cfg.progress?.found ?? 0, capped: !!cfg.progress?.capped,
         code: cfg.lastCode ?? null, error: s.error, errorText: s.error ? WEB_ERROR_TEXT[s.error] ?? SOURCE_ERROR_TEXT[s.error] ?? "읽지 못했습니다. 다시 읽어 주세요" : null,
