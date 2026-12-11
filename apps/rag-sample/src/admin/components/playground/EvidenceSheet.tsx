@@ -1,5 +1,5 @@
 /** "답의 근거 보기": 모델에 준 조각 전부와 답의 상태. 점수는 보이지 않는다 */
-import { TableText } from "@/lib/table-text";
+import { EvidenceText } from "@/lib/evidence-text";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ErrorNote, LinkButton, Loading, SMALL } from "../ui";
@@ -35,7 +35,7 @@ function Body({ agentId, messageId, conversationId }: { agentId: number; message
                 </div>
                 {i.section && <div className={`${SMALL} mt-0.5 break-words`}>{i.section}</div>}
                 {i.url && <a href={i.url} target="_blank" rel="noopener noreferrer" className="text-xs break-all text-primary underline underline-offset-2">{i.url}</a>}
-                <div className="mt-2 text-xs break-words">{i.text ? <TableText text={i.text} /> : <span className="text-muted-foreground">자료가 바뀌어 제목만 남았습니다.</span>}</div>
+                <div className="mt-2 text-xs break-words">{i.text ? <EvidenceText text={i.text} /> : <span className="text-muted-foreground">자료가 바뀌어 제목만 남았습니다.</span>}</div>
               </li>
             ))}
           </ol>
