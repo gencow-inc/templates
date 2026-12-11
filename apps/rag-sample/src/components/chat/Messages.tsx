@@ -13,7 +13,7 @@ import type { ChatState, UiMessage } from "../../shared/chat-controller";
 const MD = "flex flex-col gap-2 break-words leading-relaxed [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5";
 const Wait = ({ children }: { children: ReactNode }) => <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-label={undefined} aria-hidden="true" />{children}</span>;
 
-export function Messages({ store, feedback, tools }: { store: StoreApi<ChatState>; /** 도움 평가 단추를 보인다 */ feedback?: boolean; /** 답마다 붙이는 단추 */ tools?: (m: UiMessage) => ReactNode }) {
+export function Messages({ store, feedback, tools, onSource }: { store: StoreApi<ChatState>; /** 도움 평가 단추를 보인다 */ feedback?: boolean; /** 답마다 붙이는 단추 */ tools?: (m: UiMessage) => ReactNode; /** 출처를 누르면 부른다. 주면 출처가 단추가 된다 */ onSource?: (m: UiMessage, no: number) => void }) {
   const s = useStore(store);
   const end = useRef<HTMLDivElement>(null), count = s.messages.length;
   // 새 글이 생기면 끝으로 내린다. 받는 동안에는 움직이지 않아 앞을 읽을 수 있다
@@ -25,7 +25,7 @@ export function Messages({ store, feedback, tools }: { store: StoreApi<ChatState
       {s.messages.map((m) => m.role === "visitor"
         ? <div key={m.key} className="max-w-[85%] self-end rounded-2xl bg-secondary px-4 py-2 break-words whitespace-pre-wrap text-secondary-foreground">{m.content}{m.failed && <span className="mt-1 block text-xs text-danger">답을 받지 못했습니다</span>}</div>
         : <Answer key={m.key} m={m} busy={!!s.pending} continuing={s.pending?.continueSeq === m.seq ? s.pending.text : null}
-            onContinue={() => void s.continueAnswer(m.seq)} onFeedback={feedback ? (v) => void s.feedback(m.seq, v) : undefined} tools={tools?.(m)} />)}
+            onContinue={() => void s.continueAnswer(m.seq)} onFeedback={feedback ? (v) => void s.feedback(m.seq, v) : undefined} tools={tools?.(m)} onSource={onSource ? (no) => onSource(m, no) : undefined} />)}
       {s.pending && !s.pending.continueSeq && (s.pending.text
         ? <div className={MD} aria-busy="true"><AnswerText text={s.pending.text} streaming /></div>
         : <Wait>{s.pending.stage === "searching" ? "자료에서 찾는 중…" : "답을 쓰는 중…"}</Wait>)}
@@ -41,7 +41,7 @@ export function Messages({ store, feedback, tools }: { store: StoreApi<ChatState
   );
 }
 
-function Answer({ m, busy, continuing, onContinue, onFeedback, tools }: { m: UiMessage; busy: boolean; /** 이어 쓰는 중이면 받고 있는 글 */ continuing: string | null; onContinue: () => void; onFeedback?: (v: "up" | "down" | null) => void; tools?: ReactNode }) {
+function Answer({ m, busy, continuing, onContinue, onFeedback, tools, onSource }: { onSource?: (no: number) => void; m: UiMessage; busy: boolean; /** 이어 쓰는 중이면 받고 있는 글 */ continuing: string | null; onContinue: () => void; onFeedback?: (v: "up" | "down" | null) => void; tools?: ReactNode }) {
   const stopped = m.state === "stopped", saved = !m.local && m.seq > 0;
   return (
     <div className="flex min-w-0 flex-col items-start gap-2">
@@ -54,7 +54,9 @@ function Answer({ m, busy, continuing, onContinue, onFeedback, tools }: { m: UiM
           {m.sources.map((x) => (
             <li key={x.no} className="max-w-full truncate rounded-md border bg-card px-2 py-1">
               <span className="mr-1 text-muted-foreground tabular-nums">{x.no}</span>
-              {x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{x.title}</a> : x.title}
+              {onSource && saved
+                ? <button type="button" className="max-w-full truncate rounded-xs underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50" aria-label={`출처 ${x.no} 근거 보기: ${x.title}`} onClick={() => onSource(x.no)}>{x.title}</button>
+                : x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{x.title}</a> : x.title}
             </li>
           ))}
         </ul>

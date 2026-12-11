@@ -19,6 +19,9 @@ export type PublicMessage = {
   at: string;
 };
 
+/** "근거 보기": 답에 인용한 조각만. `file`이 true면 원본 파일을 받을 수 있다 */
+export type PublicEvidence = { no: number; title: string; section: string; text: string | null; url?: string; file: boolean };
+
 // ── 랜딩 ──────────────────────────────────────────
 /** 랜딩에서 고르는 챗봇 하나. 게시한 에이전트만 나온다. 지시문과 모델은 넣지 않는다 */
 export type HomeAgent = { id: string; name: string; maxMessageChars: number };

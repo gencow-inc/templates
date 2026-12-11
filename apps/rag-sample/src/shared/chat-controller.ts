@@ -3,7 +3,7 @@
  * 브라우저에 저장하지 않는다(게스트 토큰의 저장은 src/landing/api.ts가 한다).
  */
 import { createStore, type StoreApi } from "zustand/vanilla";
-import type { ChatResult, PublicMessage } from "./protocol";
+import type { ChatResult, PublicEvidence, PublicMessage } from "./protocol";
 import { TransportError, type StreamHandlers } from "./sse";
 
 export type SendInput = { conversationId: number | null; turnKey: string; message: string; /** "이어서 보기": 끊긴 답의 순번 */ continueSeq?: number };
@@ -15,6 +15,10 @@ export interface ChatTransport {
   /** "새 대화": 서버의 지금 대화를 끝낸다 */
   end(conversationId: number): Promise<void>;
   feedback?(conversationId: number, seq: number, value: "up" | "down" | null): Promise<void>;
+  /** "근거 보기": 이 답이 인용한 조각의 글 */
+  evidence?(conversationId: number, seq: number): Promise<PublicEvidence[]>;
+  /** 인용한 근거의 원본 파일을 내려받는다 */
+  file?(conversationId: number, seq: number, no: number): Promise<void>;
 }
 
 export type UiMessage = PublicMessage & { key: string; failed?: boolean; /** 서버에 없는 글 */ local?: boolean };

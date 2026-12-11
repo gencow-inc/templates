@@ -11,9 +11,10 @@ import { Composer } from "@/components/chat/Composer";
 import { Messages } from "@/components/chat/Messages";
 import { ThemeMenu } from "@/components/theme-menu";
 import { signOut } from "@/lib/client";
-import { createChatStore } from "../shared/chat-controller";
+import { createChatStore, type UiMessage } from "../shared/chat-controller";
 import type { Home, HomeAgent } from "../shared/protocol";
 import { landingTransport, loadHome, saveAgent, savedAgent } from "./api";
+import { SourceSheet, type Picked } from "./SourceSheet";
 
 const COPY = {
   name: "RAG 샘플",
@@ -69,8 +70,11 @@ function Notice({ text, children }: { text: string; children?: React.ReactNode }
 
 /** 고른 챗봇과의 대화. 챗봇을 바꾸면 새로 만들어지고, 이어 가던 대화가 있으면 불러온다 */
 function Chat({ home, agent, typed, onPick }: { home: Home; agent: HomeAgent; typed: string; onPick: (id: string, draft: string) => void }) {
-  const store = useMemo(() => { const transport = landingTransport(agent.id, !!home.user); const created = createChatStore(() => transport); created.getState().setDraft(typed); return created; }, [agent.id, !!home.user]);
+  const { store, transport } = useMemo(() => { const transport = landingTransport(agent.id, !!home.user); const created = createChatStore(() => transport); created.getState().setDraft(typed); return { store: created, transport }; }, [agent.id, !!home.user]);
   const s = useStore(store);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  useEffect(() => setPicked(null), [store]);
+  const onSource = (m: UiMessage, no: number) => { if (s.conversationId) setPicked({ conversationId: s.conversationId, seq: m.seq, no }); };
   useEffect(() => { void store.getState().load(); return () => store.getState().stop(); }, [store]);
   const started = s.messages.length > 0;
 
@@ -93,14 +97,15 @@ function Chat({ home, agent, typed, onPick }: { home: Home; agent: HomeAgent; ty
         <h1 className="text-3xl font-semibold tracking-tight text-balance">{COPY.title}</h1>
         <p className="mt-2 text-muted-foreground">{COPY.subtitle}</p>
       </div>
-      <Messages store={store} feedback />
+      <Messages store={store} feedback onSource={onSource} />
       {ask}
     </div>
   );
   return (
     <>
-      <div className="flex-1 py-6"><Messages store={store} feedback /></div>
+      <div className="flex-1 py-6"><Messages store={store} feedback onSource={onSource} /></div>
       <div className="sticky bottom-0 bg-background pt-2 pb-4">{ask}</div>
+      <SourceSheet transport={transport} picked={picked} onClose={() => setPicked(null)} />
     </>
   );
 }

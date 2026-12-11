@@ -23,11 +23,11 @@ import type { Ctx } from "./lib/types";
 
 /** 경로 → 속도 제한 칸. 경로를 더하면 여기에 칸을 정해야 등록된다. `chat`의 값은 에이전트의 가드레일이 정한다 */
 export const PUBLIC_ROUTES = {
-  "home": "view", "session": "session", "chat": "chat", "history": "history", "conversation/end": "history", "feedback": "feedback",
+  "home": "view", "session": "session", "chat": "chat", "history": "history", "conversation/end": "history", "feedback": "feedback", "evidence": "history", "file": "file",
 } as const;
 export type PublicPath = keyof typeof PUBLIC_ROUTES;
 type Bucket = (typeof PUBLIC_ROUTES)[PublicPath];
-const RATES: Record<Exclude<Bucket, "chat">, { max: number; windowSec: number }> = { view: C.VIEW_RATE, session: C.SESSION_RATE, history: C.HISTORY_RATE, feedback: C.FEEDBACK_RATE };
+const RATES: Record<Exclude<Bucket, "chat">, { max: number; windowSec: number }> = { view: C.VIEW_RATE, session: C.SESSION_RATE, history: C.HISTORY_RATE, feedback: C.FEEDBACK_RATE, file: C.FILE_RATE };
 
 type Request = { headers: any; text(): Promise<string>; signal?: AbortSignal };
 const header = (request: Request, name: string): string | null => {
@@ -116,7 +116,7 @@ async function own(ctx: Ctx, g: Gate, id: unknown) {
 
 // ── 경로 ───────────────────────────────────────────
 type Handler = (ctx: Ctx, request: Request, body: Record<string, unknown>, seen: { agent?: data.LiveAgent }) => Promise<Response>;
-const HANDLERS: Record<Exclude<PublicPath, "chat">, Handler> = {
+const HANDLERS: Record<Exclude<PublicPath, "chat" | "file">, Handler> = {
   /** 랜딩의 첫 읽기: 고를 챗봇, 게스트 검색이 켜졌는가, 지금 누구인가 */
   async home(ctx, request) {
     const ready = !!appSecret();
@@ -159,7 +159,35 @@ const HANDLERS: Record<Exclude<PublicPath, "chat">, Handler> = {
     if (!(await data.rateMessage(ctx, g.agent.id, c.id, seq, value))) throw notFound();
     return ok({});
   },
+
+  /** "근거 보기": 이 답이 인용한 조각의 글. 자기 대화의 답만 */
+  async evidence(ctx, request, body, seen) {
+    const g = await gate(ctx, request, body, seen);
+    await limit(ctx, "history", g, RATES.history);
+    const c = await own(ctx, g, body.conversationId);
+    return ok({ items: await data.citedEvidence(ctx, g.agent.id, c.id, posInt(body.seq, "seq")) });
+  },
 };
+
+/** 인용한 근거의 원본 파일 하나. 올린 파일만, 자기 대화의 답이 인용한 것만 내려 준다. 파일 이름은 헤더로만 보낸다 */
+async function file(ctx: Ctx, request: Request): Promise<Response> {
+  const seen: { agent?: data.LiveAgent } = {};
+  try {
+    const body = await readBody(request), g = await gate(ctx, request, body, seen);
+    await limit(ctx, "file", g, RATES.file);
+    const c = await own(ctx, g, body.conversationId);
+    const hit = await data.citedFile(ctx, g.agent.id, c.id, posInt(body.seq, "seq"), posInt(body.no, "no"));
+    if (!hit) throw notFound();
+    const stored = await (ctx as any).storage.get(hit.storageKey).catch(() => null);
+    if (!stored?.buffer) throw notFound();
+    const name = hit.filename.replace(/[\\/\u0000-\u001f"]/g, "_");
+    return new Response(stored.buffer, { status: 200, headers: {
+      // 열어 보이지 않고 받게만 한다. 형식을 추측하지 못하게 막는다
+      "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "cache-control": "no-store",
+      "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    } });
+  } catch (e) { const x = publicError(e, seen.agent); return json({ ok: false, v: PROTOCOL_V, error: x.payload }, x.status); }
+}
 
 /** chat: 위 관문을 지난 뒤의 순서(다시 보낸 요청 → 속도 제한 → 진행 중 → 하루 한도 → 검색 → 생성)는 답변 모듈이 정한다 */
 async function chat(ctx: Ctx, request: Request): Promise<Response> {
@@ -202,6 +230,7 @@ async function chat(ctx: Ctx, request: Request): Promise<Response> {
 
 export async function handlePublic(ctx: Ctx, path: PublicPath, request: Request): Promise<Response> {
   if (path === "chat") return chat(ctx, request);
+  if (path === "file") return file(ctx, request);
   const seen: { agent?: data.LiveAgent } = {};
   try { return await HANDLERS[path](ctx, request, await readBody(request), seen); }
   catch (e) { const x = publicError(e, seen.agent); return json({ ok: false, v: PROTOCOL_V, error: x.payload }, x.status); }
@@ -212,5 +241,5 @@ const route = (path: PublicPath) => httpRoute.post.path(`/api/public/${path}`).a
 
 export const publicRoutes = {
   publicHome: route("home"), publicSession: route("session"), publicChat: route("chat"), publicHistory: route("history"),
-  publicConversationEnd: route("conversation/end"), publicFeedback: route("feedback"),
+  publicConversationEnd: route("conversation/end"), publicFeedback: route("feedback"), publicEvidence: route("evidence"), publicFile: route("file"),
 };
