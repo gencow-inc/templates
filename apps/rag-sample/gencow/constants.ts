@@ -11,6 +11,8 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_EXTRACT_CHARS = 500_000;
 export const PDF_MIN_CHARS_PER_PAGE = 20;
 export const CHUNK_MAX_TOKENS = 512;
+/** 표 하나가 조각 상한의 몇 배까지는 쪼개지 않고 한 조각으로 둔다(표가 중간에서 잘리면 읽기 어렵다). 넘으면 줄 단위로 나눈다 */
+export const CHUNK_TABLE_FACTOR = 2;
 /**
  * 받는 형식과 그 가운데 플랫폼의 문서 변환(워크플로)으로 보내는 형식. HTML과 바이너리 .doc는 받지 않는다.
  * 바이너리 .hwp도 플랫폼 변환이 읽는다(https://docs.gencow.com/docs/guides/document-conversion#supported-formats).
