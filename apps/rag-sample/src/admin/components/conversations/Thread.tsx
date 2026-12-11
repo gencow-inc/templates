@@ -1,6 +1,7 @@
 /** 대화 한 건. 질문은 항상 글자로 그리고, AI 답은 링크 없이 AnswerText로 그린다 */
 import { useState } from "react";
 import { ArrowLeft, Ban, Info, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { TableText } from "@/lib/table-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -86,7 +87,7 @@ function Answer({ m, active, onOpenQa }: { m: ThreadMessage; active: boolean; on
               <li key={e.no} className="rounded-lg border bg-card p-2 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5"><span className="tabular-nums">[{e.no}]</span><span className="min-w-0 font-semibold break-words">{e.title}</span><Badge variant={e.cited ? "success" : "muted"}>{e.cited ? "답에 씀" : "쓰지 않음"}</Badge></div>
                 {e.url && /^https?:\/\//i.test(e.url) && <a href={e.url} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline underline-offset-2">{e.url}</a>}
-                <p className="mt-1 break-words whitespace-pre-wrap text-muted-foreground">{e.excerpt ?? "자료가 바뀌어 제목만 남았습니다."}</p>
+                <div className="mt-1 break-words text-muted-foreground">{e.excerpt ? <TableText text={e.excerpt} /> : "자료가 바뀌어 제목만 남았습니다."}</div>
               </li>
             ))}
           </ol>
