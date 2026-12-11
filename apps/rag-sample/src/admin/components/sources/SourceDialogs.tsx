@@ -12,6 +12,7 @@ import type { SourceDetail } from "../../lib/types";
 import { APPLY_NOW_NOTE, PUBLIC_WARNING, SourceStatusBadge, TYPE_LABEL, isBusySource, missingNotes } from "./status";
 import { QaSourceForm, TextSourceForm } from "./SourceEditors";
 import { FileUploader } from "./FileUploader";
+import { readableTitle } from "./web";
 
 export function SheetLikeDialog({ title, description, onClose, children }: { title: string; description?: ReactNode; onClose: () => void; children: ReactNode }) {
   return (
@@ -49,7 +50,7 @@ export function ViewSourceDialog({ agentId, sourceId, onClose }: { agentId: numb
           {missingNotes(data).map((n) => <p key={n} className="text-xs text-warning">{n}</p>)}
           {data.documents.map((d) => (
             <div key={d.id} className="min-w-0">
-              {(data.documents.length > 1 || d.url) && <div className="mb-1 text-xs font-medium break-all">{d.title}{d.url && <span className="font-normal text-muted-foreground"> · {d.url}</span>}</div>}
+              {(data.documents.length > 1 || d.url) && <div className="mb-1 text-xs font-medium break-all">{d.title}{d.url && <span className="font-normal text-muted-foreground"> · {readableTitle(d.url)}</span>}</div>}
               <div className="mb-1 text-xs text-muted-foreground">{fmtNum(d.charCount)}자</div>
               <div tabIndex={0} role="region" aria-label={`${d.title}의 읽은 글`} className="max-h-72 overflow-y-auto rounded-lg border bg-muted/40 p-3 text-sm break-words outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{d.content ? <EvidenceText text={d.content} /> : "아직 읽은 글이 없습니다."}</div>
             </div>

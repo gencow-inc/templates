@@ -123,6 +123,7 @@ export function createCloudflareCrawler(o: { accountId: string; apiToken: string
     if (!res.ok || json?.success === false) {
       const first = Array.isArray(json?.errors) ? json.errors[0] : undefined;
       const code = Number.isInteger(first?.code) ? `cf_${first.code}` : `http_${res.status}`;
+      if (res.status === 400 || res.status === 422) console.error("[web] Cloudflare 거절 사유:", res.status, String(first?.message ?? "").replace(/[^\p{L}\p{N} .,:;()_\/-]/gu, "").slice(0, 200));
       throw new CrawlerError(byStatus(res.ok ? 400 : res.status), code, retryAfter(res.headers.get("retry-after")));
     }
     if (json === undefined || json === null || typeof json !== "object") throw new CrawlerError("unavailable", "bad_json");

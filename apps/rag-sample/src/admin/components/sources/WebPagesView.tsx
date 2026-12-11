@@ -19,7 +19,7 @@ import { SourceStatusBadge } from "./status";
 import { WebOptionsForm } from "./WebOptionsForm";
 import { WebPageTree, checkState, type TreeProps } from "./WebPageTree";
 import { useWebPages } from "./useWebPages";
-import { MODE_LABEL, buildTree, matches, type WebPageItem, type WebPages, type WebSort, type WebTab } from "./web";
+import { MODE_LABEL, buildTree, matches, readableTitle, type WebPageItem, type WebPages, type WebSort, type WebTab } from "./web";
 
 const TAB_LABEL: Record<WebTab, string> = { ok: "읽음", failed: "못 읽음", excluded: "뺌" };
 const EMPTY_TEXT: Record<WebTab, string> = { ok: "읽은 쪽이 없습니다.", failed: "못 읽은 쪽이 없습니다.", excluded: "뺀 쪽이 없습니다." };
@@ -120,7 +120,7 @@ function PagesOf({ agentId, sourceId, onApplied }: Props) {
           <SourceStatusBadge status={progress.status as SourceStatus} />
           <span className={SMALL}>{MODE_LABEL[config.mode]} · 마지막으로 읽은 때 {fmtTime(head.lastSyncedAt)}</span>
         </div>
-        <p className={`${SMALL} break-all`}>{config.url}</p>
+        <p className={`${SMALL} break-all`}>{readableTitle(config.url)}</p>
         <div className="mt-1 flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" disabled={busy || acting || applying} onClick={() => void resync()}><RefreshCw aria-hidden="true" />{progress.status === "failed" ? "다시 시도" : "다시 읽기"}</Button>
           <Button type="button" variant="outline" size="sm" aria-expanded={scopeOpen} aria-controls={scopeOpen ? scopeId : undefined} onClick={() => setScopeOpen((v) => !v)}><SlidersHorizontal aria-hidden="true" />{scopeOpen ? "읽을 범위 닫기" : "읽을 범위 고치기"}</Button>
