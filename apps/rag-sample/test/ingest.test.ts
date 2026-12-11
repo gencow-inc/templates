@@ -285,8 +285,8 @@ test("관리자가 정한 글자 상한을 만들기, 색인, 목록이 함께 �
   // 올리면 기본값을 넘어 만들고 색인한다
   await filler(e, agentId, MAX_AGENT_CHARS);
   assert.equal(await e.fail(owner, "source_save_text", { agentId, title: "글", body: "본문" }), "QUOTA_EXCEEDED");
-  const got = await e.run(owner, "settings_update", { agentCharLimit: 3_000_000 });
-  assert.deepEqual([got.agentCharLimit, got.agentCharDefault, await limit()], [3_000_000, MAX_AGENT_CHARS, 3_000_000]);
+  const got = await e.run(owner, "settings_update", { agentCharLimit: 8_000_000 });
+  assert.deepEqual([got.agentCharLimit, got.agentCharDefault, await limit()], [8_000_000, MAX_AGENT_CHARS, 8_000_000]);
   const more = await saveText(e, owner, agentId, "더", "더 넣는 본문");
   await e.drain();
   assert.equal((await sourceOf(e, more)).status, "ready");
