@@ -4,6 +4,7 @@ import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
+import { TableText } from "@/lib/table-text";
 import type { ChatTransport } from "../shared/chat-controller";
 import type { PublicEvidence } from "../shared/protocol";
 import { TransportError } from "../shared/sse";
@@ -34,7 +35,7 @@ function Body({ transport, picked }: { transport: ChatTransport; picked: Picked 
             <div className="flex flex-wrap items-center gap-1.5"><span className="text-xs font-semibold tabular-nums">[{i.no}]</span><span className="min-w-0 font-medium break-words">{i.title}</span></div>
             {i.section && <div className="mt-0.5 text-xs break-words text-muted-foreground">{i.section}</div>}
             {i.url && <a href={i.url} target="_blank" rel="noopener noreferrer" className="text-xs break-all text-primary underline underline-offset-2">{i.url}</a>}
-            <div className="mt-2 text-sm break-words whitespace-pre-wrap">{i.text ?? <span className="text-muted-foreground">자료가 바뀌어 제목만 남았습니다.</span>}</div>
+            <div className="mt-2 text-sm break-words">{i.text ? <TableText text={i.text} /> : <span className="text-muted-foreground">자료가 바뀌어 제목만 남았습니다.</span>}</div>
             {i.file && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={saving !== null} onClick={() => void download(i.no)}><Download aria-hidden="true" />{saving === i.no ? "받는 중…" : "원본 파일 받기"}</Button>}
           </li>
         ))}

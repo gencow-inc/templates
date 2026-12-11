@@ -1,5 +1,6 @@
 /** 자료의 대화상자: 읽은 글 보기, 고치기(글·Q&A), 이름 바꾸기, 새로 넣기 */
 import { useState, type ReactNode } from "react";
+import { TableText } from "@/lib/table-text";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -50,7 +51,7 @@ export function ViewSourceDialog({ agentId, sourceId, onClose }: { agentId: numb
             <div key={d.id} className="min-w-0">
               {(data.documents.length > 1 || d.url) && <div className="mb-1 text-xs font-medium break-all">{d.title}{d.url && <span className="font-normal text-muted-foreground"> · {d.url}</span>}</div>}
               <div className="mb-1 text-xs text-muted-foreground">{fmtNum(d.charCount)}자</div>
-              <div tabIndex={0} role="region" aria-label={`${d.title}의 읽은 글`} className="max-h-72 overflow-y-auto rounded-lg border bg-muted/40 p-3 text-sm break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{d.content || "아직 읽은 글이 없습니다."}</div>
+              <div tabIndex={0} role="region" aria-label={`${d.title}의 읽은 글`} className="max-h-72 overflow-y-auto rounded-lg border bg-muted/40 p-3 text-sm break-words outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{d.content ? <TableText text={d.content} /> : "아직 읽은 글이 없습니다."}</div>
             </div>
           ))}
         </>
