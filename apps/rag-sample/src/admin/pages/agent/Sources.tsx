@@ -1,6 +1,6 @@
 /** 자료: 공개 경고, 추가 단추, 종류별 수와 저장 한도, 표(검색·거르기·정렬·쪽은 주소에), 여러 개 지우기·내보내기 */
 import { useEffect, useState, type FormEvent } from "react";
-import { Download, Globe, MoreHorizontal, Plus, Search, Trash2 } from "lucide-react";
+import { Download, Globe, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { strToU8, zipSync } from "fflate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ import { WebSourceDialog } from "../../components/sources/WebSourceDialog";
 import { WebPagesView } from "../../components/sources/WebPagesView";
 import type { WebDetail } from "../../components/sources/web";
 import { usePolling } from "../../components/sources/usePolling";
-import { errText, query, setQuery, useAct, useCall, useRead } from "../../lib/hooks";
+import { ActionFailure, errText, query, setQuery, useAct, useCall, useRead } from "../../lib/hooks";
 import { useRetrySource } from "../../lib/upload";
 import { download, fmtNum, fmtTime } from "../../lib/format";
 import { useSelectionStore } from "../../stores/selectionStore";
@@ -80,6 +80,31 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
     if (failed.length) toast.error(`${failed.length}개는 내보내지 못했습니다. ${failed[0]}`);
   };
 
+  // 고른 것 중 실패한 자료를 차례로 다시 읽는다. 연달아 부르면 플랫폼의 작업 등록 한도(429)에 걸리므로 간격을 두고, 답이 없으면 물러나며 다시 보낸다
+  const retry = useRetrySource();
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const failedSelected = (data?.items ?? []).filter((s) => selected.includes(s.id) && s.status === "failed" && s.type !== "web");
+  const retryMany = async () => {
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const errors: string[] = [];
+    let ok = 0;
+    for (const [i, s] of failedSelected.entries()) {
+      setRetrying(`다시 읽는 중 ${i + 1} / ${failedSelected.length}`);
+      for (let attempt = 0; ; attempt++) {
+        try { await retry(agentId, s.id); ok++; break; }
+        catch (e) {
+          if (e instanceof ActionFailure || attempt >= 3) { errors.push(errText(e)); break; }
+          await sleep([3000, 6000, 12000][attempt]);
+        }
+      }
+      if (i < failedSelected.length - 1) await sleep(1000);
+    }
+    setRetrying(null);
+    useSelectionStore.getState().clear();
+    if (ok) toast(`${ok}개를 다시 읽습니다.`);
+    if (errors.length) toast.error(`${errors.length}개는 다시 읽지 못했습니다. ${errors[0]}`);
+  };
+
   const counts = data?.counts;
   return (
     <div className={PAGE}>
@@ -107,10 +132,11 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
       {selected.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-accent px-3 py-2" role="region" aria-label="고른 자료">
           <span className="text-sm font-medium">{selected.length}개 고름</span>
+          {failedSelected.length > 0 && <Button variant="outline" size="sm" disabled={!!retrying} onClick={() => void retryMany()}><RefreshCw aria-hidden="true" />실패한 {failedSelected.length}개 다시 읽기</Button>}
           <Button variant="outline" size="sm" disabled={!!exporting} onClick={() => void exportMany(selected)}><Download aria-hidden="true" />내보내기 (zip)</Button>
           <Button variant={"danger" as any} size="sm" onClick={() => setOpen({ kind: "delete", ids: selected, name: `고른 자료 ${selected.length}개` })}><Trash2 aria-hidden="true" />지우기</Button>
           <Button variant="ghost" size="sm" onClick={selection.clear}>선택 풀기</Button>
-          {exporting && <span role="status" className={SMALL}>{exporting}</span>}
+          {(exporting || retrying) && <span role="status" className={SMALL}>{exporting ?? retrying}</span>}
         </div>
       )}
       {loading && !data && <Loading />}
