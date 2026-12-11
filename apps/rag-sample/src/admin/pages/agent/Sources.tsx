@@ -80,16 +80,26 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
     if (failed.length) toast.error(`${failed.length}개는 내보내지 못했습니다. ${failed[0]}`);
   };
 
-  // 고른 것 중 실패한 자료를 차례로 다시 읽는다. 연달아 부르면 플랫폼의 작업 등록 한도(429)에 걸리므로 간격을 두고, 답이 없으면 물러나며 다시 보낸다
+  // 실패한 자료를 모두(거르기와 쪽에 상관없이) 차례로 다시 읽는다. 연달아 부르면 플랫폼의 작업 등록 한도(429)에 걸리므로 간격을 두고, 답이 없으면 물러나며 다시 보낸다
   const retry = useRetrySource();
   const [retrying, setRetrying] = useState<string | null>(null);
-  const failedSelected = (data?.items ?? []).filter((s) => selected.includes(s.id) && s.status === "failed" && s.type !== "web");
-  const retryMany = async () => {
+  const failedAll = useRead<SourceList>("source_list", { agentId, sort: "updated", page: 1, status: "failed" }, { pollMs: busy ? POLL_INGEST_MS : null }).data;
+  const retryAllFailed = async () => {
     const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    setRetrying("실패한 자료를 찾는 중");
+    const todo: SourceItem[] = [];
+    try {
+      // 다시 읽으면 목록에서 빠져 쪽이 밀리므로, 먼저 모두 모은다
+      for (let page = 1; ; page++) {
+        const r = await call<SourceList>("source_list", { agentId, sort: "updated", page, status: "failed" });
+        todo.push(...r.items.filter((s) => s.type !== "web"));
+        if (page * r.pageSize >= r.total) break;
+      }
+    } catch (e) { setRetrying(null); toast.error(errText(e)); return; }
     const errors: string[] = [];
     let ok = 0;
-    for (const [i, s] of failedSelected.entries()) {
-      setRetrying(`다시 읽는 중 ${i + 1} / ${failedSelected.length}`);
+    for (const [i, s] of todo.entries()) {
+      setRetrying(`다시 읽는 중 ${i + 1} / ${todo.length}`);
       for (let attempt = 0; ; attempt++) {
         try { await retry(agentId, s.id); ok++; break; }
         catch (e) {
@@ -97,10 +107,9 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
           await sleep([3000, 6000, 12000][attempt]);
         }
       }
-      if (i < failedSelected.length - 1) await sleep(1000);
+      if (i < todo.length - 1) await sleep(1000);
     }
     setRetrying(null);
-    useSelectionStore.getState().clear();
     if (ok) toast(`${ok}개를 다시 읽습니다.`);
     if (errors.length) toast.error(`${errors.length}개는 다시 읽지 못했습니다. ${errors[0]}`);
   };
@@ -110,6 +119,7 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
     <div className={PAGE}>
       <PageHeader title="자료" sub={data && <span className="flex flex-wrap items-center gap-2"><LearningBadge learning={data.learning} />답의 근거가 되는 것입니다.</span>}
         actions={<>
+          {!!failedAll?.total && <Button variant="outline" disabled={!!retrying} onClick={() => void retryAllFailed()}><RefreshCw aria-hidden="true" />{retrying ?? `실패한 ${failedAll.total}개 다시 읽기`}</Button>}
           {me.features.web && <Button variant="outline" onClick={() => setOpen({ kind: "web-add" })}><Globe aria-hidden="true" />웹사이트</Button>}
           <Button variant="outline" onClick={() => setOpen({ kind: "add", type: "file" })}><Plus aria-hidden="true" />파일</Button>
           <Button variant="outline" onClick={() => setOpen({ kind: "add", type: "text" })}><Plus aria-hidden="true" />글</Button>
@@ -132,11 +142,10 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
       {selected.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-accent px-3 py-2" role="region" aria-label="고른 자료">
           <span className="text-sm font-medium">{selected.length}개 고름</span>
-          {failedSelected.length > 0 && <Button variant="outline" size="sm" disabled={!!retrying} onClick={() => void retryMany()}><RefreshCw aria-hidden="true" />실패한 {failedSelected.length}개 다시 읽기</Button>}
           <Button variant="outline" size="sm" disabled={!!exporting} onClick={() => void exportMany(selected)}><Download aria-hidden="true" />내보내기 (zip)</Button>
           <Button variant={"danger" as any} size="sm" onClick={() => setOpen({ kind: "delete", ids: selected, name: `고른 자료 ${selected.length}개` })}><Trash2 aria-hidden="true" />지우기</Button>
           <Button variant="ghost" size="sm" onClick={selection.clear}>선택 풀기</Button>
-          {(exporting || retrying) && <span role="status" className={SMALL}>{exporting ?? retrying}</span>}
+          {exporting && <span role="status" className={SMALL}>{exporting}</span>}
         </div>
       )}
       {loading && !data && <Loading />}
