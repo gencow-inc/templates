@@ -1,0 +1,155 @@
+/* src/styles.css — Tailwind CSS 4와 테마 변수. 입력 칸 테두리(--input)는 대비 3:1을 맞춘 값이다. 화면 코드는 여기 정의한 색 이름만 쓴다(색 값을 직접 적지 않는다).
+   밝은 테마는 :root, 어두운 테마는 .dark(html에 붙는다. index.html의 머리 스크립트와 src/lib/theme.ts가 붙인다).
+   두 테마의 대비는 test/theme.test.ts가 지킨다(본문 4.5:1, 큰 글자와 아이콘 3:1). */
+@import "tailwindcss";
+/* shadcn/ui 구성요소가 쓰는 변형(data-open, data-checked 등)과 유틸리티. 구성요소용 클래스 규칙이 아니라 shadcn/ui가 제공하는 Tailwind 설정이다 */
+@import "shadcn/tailwind.css";
+
+/* 어두운 화면 안의 밝은 영역(.light: 어두운 관리 화면 속 밝은 미리보기)에는 dark: 규칙을 적용하지 않는다 */
+@custom-variant dark (&:where(.dark, .dark *):not(:where(.dark .light, .dark .light *)));
+
+@theme inline {
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  /* 상태 색: 글자색과 옅은 바탕의 짝 */
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  /* 발췌의 일치 부분, "가리킨 부분" 강조 */
+  --color-mark: var(--mark);
+  --color-mark-foreground: var(--mark-foreground);
+  --color-highlight: var(--highlight);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* .light: 어두운 관리 화면 안에서 밝은 테마의 채팅창을 그릴 때(미리보기) 밝은 값을 다시 정한다 */
+:root, .light {
+  --radius: 0.625rem;
+  --background: #f7f7f5;
+  --foreground: #1a1c1e;
+  --card: #ffffff;
+  --card-foreground: #1a1c1e;
+  --popover: #ffffff;
+  --popover-foreground: #1a1c1e;
+  --primary: #0f6b5b;
+  --primary-foreground: #ffffff;
+  --secondary: #efeee8;
+  --secondary-foreground: #1a1c1e;
+  --muted: #efeee8;
+  --muted-foreground: #666b73;
+  --accent: #e2f0ec;
+  --accent-foreground: #0b4f43;
+  --destructive: #a8321f;
+  --border: #dedcd3;
+  --input: #8f8a7c;
+  --ring: #0f6b5b;
+  --success: #0f6b5b;
+  --success-soft: #e2f0ec;
+  --warning: #8a5a0b;
+  --warning-soft: #f8ecd2;
+  --danger: #a8321f;
+  --danger-soft: #f9e4df;
+  --info: #2f4a8a;
+  --info-soft: #e6ebf7;
+  --mark: #fbe9b8;
+  --mark-foreground: #1d1f23;
+  --highlight: #eef6f2;
+  /* 사이드바 */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1a1c1e;
+  --sidebar-primary: #0f6b5b;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e2f0ec;
+  --sidebar-accent-foreground: #0b4f43;
+  --sidebar-border: #dedcd3;
+  --sidebar-ring: #0f6b5b;
+}
+
+.dark {
+  --background: #121413;
+  --foreground: #ecede9;
+  --card: #1b1e1d;
+  --card-foreground: #ecede9;
+  --popover: #1b1e1d;
+  --popover-foreground: #ecede9;
+  --primary: #5fc4ae;
+  --primary-foreground: #0d1211;
+  --secondary: #242827;
+  --secondary-foreground: #ecede9;
+  --muted: #202423;
+  --muted-foreground: #9da3a0;
+  --accent: #17302b;
+  --accent-foreground: #a8e3d4;
+  --destructive: #f0907d;
+  --border: #2d3230;
+  --input: #7b828b;
+  --ring: #5fc4ae;
+  --success: #5fc4ae;
+  --success-soft: #17302b;
+  --warning: #e6bd6c;
+  --warning-soft: #37290f;
+  --danger: #f0907d;
+  --danger-soft: #3a1a14;
+  --info: #a9bdf0;
+  --info-soft: #1d2640;
+  --mark: #5c4b12;
+  --mark-foreground: #fdf5d8;
+  --highlight: #1a2f29;
+  /* 사이드바 */
+  --sidebar: #1b1e1d;
+  --sidebar-foreground: #ecede9;
+  --sidebar-primary: #5fc4ae;
+  --sidebar-primary-foreground: #0d1211;
+  --sidebar-accent: #17302b;
+  --sidebar-accent-foreground: #a8e3d4;
+  --sidebar-border: #2d3230;
+  --sidebar-ring: #5fc4ae;
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html, body, #root { height: 100%; }
+  body { @apply bg-background font-sans text-sm text-foreground antialiased; }
+  button:not(:disabled), [role="button"]:not(:disabled), summary { cursor: pointer; }
+  mark { @apply rounded-xs bg-mark px-0.5 text-mark-foreground; }
+}
+
+/* 테마가 바뀌는 순간에만 붙는 클래스(src/lib/theme.ts). 요소마다 걸린 색 전환을 꺼서 모든 요소가 한 번에 새 테마 색이 되게 한다 */
+.theme-switching, .theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

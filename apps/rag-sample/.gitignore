@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.gencow
+src/gencow
+# gencow.json은 배포할 앱의 연결 정보다. 샘플에는 넣지 않는다. 복사한 앱에서는 이 줄을 지우고 커밋한다
+gencow.json
