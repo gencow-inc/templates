@@ -30,7 +30,8 @@ function checkFile(f: File): string | null {
   return null;
 }
 
-export function FileUploader({ agentId, disabled, disabledReason }: { agentId: number; disabled?: boolean; disabledReason?: string }) {
+/** onClose가 있으면(대화상자 안) "닫기" 버튼을 보인다 */
+export function FileUploader({ agentId, disabled, disabledReason, onClose }: { agentId: number; disabled?: boolean; disabledReason?: string; onClose?: () => void }) {
   const upload = useUpload();
   const id = useId();
   const [rows, setRows] = useState<Row[]>([]);
@@ -95,6 +96,7 @@ export function FileUploader({ agentId, disabled, disabledReason }: { agentId: n
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" disabled={disabled || busy || !waiting.length} onClick={() => void start()}>{busy ? "올리는 중…" : `읽기 시작${waiting.length ? ` (${waiting.length}개)` : ""}`}</Button>
+        {onClose && <Button type="button" variant="outline" disabled={busy} onClick={onClose}>닫기</Button>}
         {disabled && disabledReason && <span className={SMALL}>{disabledReason}</span>}
       </div>
     </div>

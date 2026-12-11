@@ -28,7 +28,7 @@ export function AddSourceDialog({ agentId, kind, onClose }: { agentId: number; k
   return (
     <SheetLikeDialog title={ADD_TITLE[kind]} description={APPLY_NOW_NOTE} onClose={onClose}>
       <Note tone="warning">{PUBLIC_WARNING}</Note>
-      {kind === "file" && <FileUploader agentId={agentId} />}
+      {kind === "file" && <FileUploader agentId={agentId} onClose={onClose} />}
       {kind === "text" && <TextSourceForm agentId={agentId} onSaved={onClose} />}
       {kind === "qa" && <QaSourceForm agentId={agentId} onSaved={onClose} />}
     </SheetLikeDialog>
