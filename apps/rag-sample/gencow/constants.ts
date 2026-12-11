@@ -96,10 +96,10 @@ export const MAX_MESSAGE_CHARS_MAX = 4_000;
 
 // ── 에이전트별 저장 한도 (임시값) ───────────────────
 /** 관리자가 설정(`settings.agentCharLimit`)에서 정하지 않았을 때의 값 */
-export const MAX_AGENT_CHARS = 2_000_000;
+export const MAX_AGENT_CHARS = 5_000_000;
 /** 관리자가 정할 수 있는 범위. 위쪽은 수집 비용의 상한 구실을 한다 */
 export const AGENT_CHAR_LIMIT_MIN = 100_000;
-export const AGENT_CHAR_LIMIT_MAX = 10_000_000;
+export const AGENT_CHAR_LIMIT_MAX = 20_000_000;
 export const MAX_AGENT_SOURCES = 300;
 
 // ── 자료 ────────────────────────────────────────
