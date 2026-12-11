@@ -16,7 +16,7 @@ import { APPLY_NOW_NOTE, LearningBadge, PUBLIC_WARNING, STATUS_LABEL, SourceStat
 import { AddSourceDialog, EditSourceDialog, RenameSourceDialog, SheetLikeDialog, ViewSourceDialog } from "../../components/sources/SourceDialogs";
 import { WebSourceDialog } from "../../components/sources/WebSourceDialog";
 import { WebPagesView } from "../../components/sources/WebPagesView";
-import type { WebDetail } from "../../components/sources/web";
+import { readableTitle, type WebDetail } from "../../components/sources/web";
 import { usePolling } from "../../components/sources/usePolling";
 import { ActionFailure, errText, query, setQuery, useAct, useCall, useRead } from "../../lib/hooks";
 import { useRetrySource } from "../../lib/upload";
@@ -27,6 +27,8 @@ import type { Me } from "../../lib/me";
 
 const TYPE_FILTER = [{ value: "all", label: "모든 종류" }, ...Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))];
 const STATUS_FILTER = [{ value: "all", label: "모든 상태" }, ...(["processing", "ready", "partial", "failed", "review"] as const).map((v) => ({ value: v, label: STATUS_LABEL[v].label }))];
+/** 웹 자료의 이름은 주소로 만든 것일 수 있어, 인코딩된 한글을 풀어서 보인다 */
+const shown = (s: { type: string; title: string }) => (s.type === "web" ? readableTitle(s.title) : s.title);
 const SORTS = [{ value: "updated", label: "최근 고친 순" }, { value: "title", label: "제목 순" }, { value: "size", label: "글자가 많은 순" }];
 const DELETE_NOTE = "바로 검색에서 빠지고 되돌릴 수 없습니다. 지난 대화의 근거는 제목만 남습니다.";
 
@@ -170,12 +172,12 @@ export function Sources({ me, agent, loc }: { me: Me; agent: AgentInfo; loc: str
                   <TableCell className={cn(CELL, "max-md:absolute max-md:top-3 max-md:left-4")}><Checkbox aria-label={`${s.title} 고르기`} checked={selected.includes(s.id)} onCheckedChange={() => selection.toggle(s.id, BULK_MAX)} /></TableCell>
                   <TableCell className={CELL}><Badge variant="muted">{TYPE_LABEL[s.type]}</Badge></TableCell>
                   <TableCell className={cn(CELL, "max-w-md whitespace-normal")}>
-                    <button type="button" className="max-w-full rounded-xs text-left font-semibold break-words outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50" onClick={() => setOpen({ kind: s.type === "web" ? "web" : "view", id: s.id, title: s.title })}>{s.title}</button>
+                    <button type="button" className="max-w-full rounded-xs text-left font-semibold break-words outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50" onClick={() => setOpen({ kind: s.type === "web" ? "web" : "view", id: s.id, title: shown(s) })}>{shown(s)}</button>
                     <div className={cn(SMALL, "break-words")}>{summaryOf(s)}</div>
                     {s.errorText && <div className="text-xs break-words text-danger">{s.errorText}</div>}
                     {missingNotes(s.detail).map((n) => <div key={n} className="text-xs break-words text-warning">{n}</div>)}
                     {s.type === "web" && (s.detail as unknown as WebDetail).needsConfirm && (
-                      <button type="button" className={cn(LINK, "block text-left text-xs")} onClick={() => setOpen({ kind: "web", id: s.id, title: s.title })}>다시 읽은 결과를 적용할지 확인해 주세요</button>
+                      <button type="button" className={cn(LINK, "block text-left text-xs")} onClick={() => setOpen({ kind: "web", id: s.id, title: shown(s) })}>다시 읽은 결과를 적용할지 확인해 주세요</button>
                     )}
                     {s.usingOldContent && <div className="text-xs text-warning">이전 내용으로 답하는 중</div>}
                   </TableCell>
@@ -234,7 +236,7 @@ function RowMenu({ agentId, source: s, open, onExport }: { agentId: number; sour
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${s.title} 더보기`} disabled={busy} />}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem onClick={() => open({ kind: s.type === "web" ? "web" : "view", id: s.id, title: s.title })}>{s.type === "web" ? "쪽 목록 보기" : "읽은 글 보기"}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => open({ kind: s.type === "web" ? "web" : "view", id: s.id, title: shown(s) })}>{s.type === "web" ? "쪽 목록 보기" : "읽은 글 보기"}</DropdownMenuItem>
         {(s.type === "text" || s.type === "qa") && <DropdownMenuItem disabled={reading} onClick={() => open({ kind: "edit", id: s.id, title: s.title })}>고치기{reading && " (읽는 중)"}</DropdownMenuItem>}
         <DropdownMenuItem disabled={reading} onClick={() => open({ kind: "rename", source: s })}>이름 바꾸기{reading && " (읽는 중)"}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => void wrap(() => act("source_set_enabled", { agentId, sourceId: s.id, enabled: !s.enabled }), s.enabled ? "껐습니다. 바로 검색에서 빠집니다." : "켰습니다.")}>{s.enabled ? "끄기" : "켜기"}</DropdownMenuItem>

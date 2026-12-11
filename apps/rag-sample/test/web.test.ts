@@ -953,3 +953,11 @@ test("색인이 실패한 웹 자료의 다시 시도는 고른 쪽만 색인하
   await s.e.run(s.owner, "source_retry", { agentId: s.agentId, sourceId: id }); await work(s.e);
   assert.deepEqual([(await sourceOf(s.e, id)).status, s.svc.sent.length, await answersWith(s, "a쪽"), await answersWith(s, "b쪽")], ["ready", 0, true, false]);
 });
+
+test("한글 경로 주소로 만든 웹 자료의 기본 이름은 풀어서 쓴다", async () => {
+  const s = await setup();
+  const url = `${ROOT}/${encodeURIComponent("산업안전보건법")}`;
+  s.svc.site.set(url, { html: htmlPage("산업안전보건법", longText("산업안전보건법")) });
+  const id = await discover(s, { mode: "page", url });
+  assert.equal((await sourceOf(s.e, id)).title, "site.example.com/help/산업안전보건법");
+});

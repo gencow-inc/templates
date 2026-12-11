@@ -33,7 +33,11 @@ async function lockWeb(tx: any, agentId: VerifiedAgentId, sourceId: number) {
 function assertIdle(s: { status: string; config: Record<string, any> }) {
   if (s.status === "queued" || s.status === "processing" || (s.config as WebConfig).collecting) throw new AppError("SOURCE_BUSY");
 }
-const defaultTitle = (url: string) => [...cleanName(shortUrl(url))].slice(0, TITLE_MAX).join("") || "웹페이지";
+const clipTitle = (t: string) => [...cleanName(t)].slice(0, TITLE_MAX).join("") || "웹페이지";
+const readable = (s: string) => { try { return decodeURI(s); } catch { return s; } };
+/** 이름을 정하지 않았을 때의 이름: 주소를 읽기 쉽게 푼 것(한글 경로가 %EC…로 보이지 않게). 풀기 전 이름으로 만든 자료도 같은 주소의 기본 이름으로 본다 */
+const defaultTitle = (url: string) => clipTitle(readable(shortUrl(url)));
+const isDefaultTitle = (title: string, url: string) => title === defaultTitle(url) || title === clipTitle(shortUrl(url));
 
 defineAction({
   name: "web_discover", kind: "write", verb: "source.write",
@@ -61,7 +65,7 @@ defineAction({
       const { s, cfg } = await lockWeb(tx, id, i.sourceId);
       assertIdle(s);
       // 이름을 바꾸지 않았으면 새 시작 주소를 따른다. 앞의 선택은 같은 주소의 쪽에 이어진다
-      if (s.title === defaultTitle(cfg.url)) await tx.update(sources).set({ title: defaultTitle(url) }).where(eq(sources.id, s.id));
+      if (isDefaultTitle(s.title, cfg.url)) await tx.update(sources).set({ title: defaultTitle(url) }).where(eq(sources.id, s.id));
       await startRun(tx, { id: s.id, config: { ...cfg, ...options } }, "discover", now);
       return s.id;
     });
