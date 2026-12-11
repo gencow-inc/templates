@@ -973,3 +973,26 @@ test("링크 따라갈 깊이를 정하면 작업에 깊이를 보내고 사이�
   assert.deepEqual([s.svc.sent[0].body.depth, s.svc.sent[0].body.source], [undefined, "all"], "깊이를 정하지 않으면 보내지 않는다");
   assert.equal(await s.e.fail(s.owner, "web_discover", { agentId: s.agentId, ...options({ depth: 6 }) }), "VALIDATION_FAILED", "상한을 넘는 깊이는 받지 않는다");
 });
+
+test("읽는 중인 수집을 취소하면 담은 것을 버리고 앞선 내용은 그대로 둔다. 다시 시도하면 읽는다", async () => {
+  const s = await setup();
+  putSite(s.svc);
+  const id = await indexed(s);
+  const before = await snapshot(s, id), chunks = await totalChunks(s.e);
+  s.svc.runningPolls = 3;
+  await s.e.run(s.owner, "web_resync", { agentId: s.agentId, sourceId: id });
+  assert.equal((await view(s, id)).progress.discovering, true, "읽는 중");
+  await s.e.run(s.owner, "web_cancel", { agentId: s.agentId, sourceId: id });
+  await work(s.e);
+  const v = await view(s, id);
+  assert.deepEqual([v.progress.discovering, v.progress.status, v.progress.error], [false, "failed", "web_canceled"]);
+  assert.match(v.progress.errorText, /취소/);
+  assert.deepEqual(await snapshot(s, id), before, "앞선 글은 그대로");
+  assert.equal(await totalChunks(s.e), chunks);
+  assert.equal(await s.e.fail(s.owner, "web_cancel", { agentId: s.agentId, sourceId: id }), "CONFLICT", "읽고 있지 않으면 취소할 것이 없다");
+  s.svc.runningPolls = 0;
+  await s.e.run(s.owner, "source_retry", { agentId: s.agentId, sourceId: id });
+  await work(s.e);
+  assert.equal((await view(s, id)).progress.discovering, false);
+  assert.notEqual((await sourceOf(s.e, id)).error, "web_canceled", "다시 시도하면 새로 읽는다");
+});

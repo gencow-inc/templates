@@ -240,6 +240,7 @@ function RowMenu({ agentId, source: s, open, onExport }: { agentId: number; sour
         {(s.type === "text" || s.type === "qa") && <DropdownMenuItem disabled={reading} onClick={() => open({ kind: "edit", id: s.id, title: s.title })}>고치기{reading && " (읽는 중)"}</DropdownMenuItem>}
         <DropdownMenuItem disabled={reading} onClick={() => open({ kind: "rename", source: s })}>이름 바꾸기{reading && " (읽는 중)"}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => void wrap(() => act("source_set_enabled", { agentId, sourceId: s.id, enabled: !s.enabled }), s.enabled ? "껐습니다. 바로 검색에서 빠집니다." : "켰습니다.")}>{s.enabled ? "끄기" : "켜기"}</DropdownMenuItem>
+        {s.type === "web" && reading && <DropdownMenuItem onClick={() => void wrap(() => act("web_cancel", { agentId, sourceId: s.id }), "읽기를 취소했습니다.")}>읽기 취소</DropdownMenuItem>}
         <DropdownMenuItem disabled={reading} onClick={() => void wrap(() => (s.type === "web" && s.status !== "failed" ? act("web_resync", { agentId, sourceId: s.id }) : retry(agentId, s.id)), "다시 읽습니다.")}>다시 읽기{reading && " (읽는 중)"}</DropdownMenuItem>
         {s.type !== "web" && <DropdownMenuItem onClick={onExport}>내보내기{s.type === "file" ? " (뽑은 글)" : ""}</DropdownMenuItem>}
         <DropdownMenuSeparator />

@@ -135,6 +135,7 @@ export const WEB_ERROR_TEXT: Record<string, string> = {
   web_unauthorized: "웹 읽기 설정에 문제가 있습니다. 설치한 관리자에게 설정 확인을 요청해 주세요",
   web_disabled: "이 설치에는 웹 읽기가 켜져 있지 않습니다",
   web_job_failed: "읽는 중에 문제가 생겼습니다. 다시 시도해 주세요",
+  web_canceled: "읽기를 취소했습니다. 이미 읽은 내용은 그대로 씁니다. 다시 읽으려면 \"다시 시도\"를 눌러 주세요",
 };
 const startError = (reason: string) => { const code = `web_${publicState(reason)}`; return WEB_ERROR_TEXT[code] ? code : "web_unavailable"; };
 
@@ -505,6 +506,14 @@ async function closeFailed(tx: any, sourceId: number, code: string, now: Date) {
   await tx.update(documents).set({ fetchState: sql`coalesce(${documents.fetchMeta}->>'lastReason', 'unavailable')` })
     .where(and(eq(documents.sourceId, sourceId), sql`${documents.fetchMeta}->>'refetch' = 'true'`, sql`${documents.content} is null`));
   await tx.update(sources).set({ config: { ...cfg, collecting: false, confirm: null }, status: "failed", error: code, updatedAt: now }).where(eq(sources.id, sourceId));
+}
+/**
+ * 읽는 중인 수집을 사람이 취소한다(자료 줄을 잠근 트랜잭션 안에서): 실패로 끝낼 때와 같이 담아 둔 것을 버리고 앞선 내용은 그대로 둔다.
+ * 수집의 열쇠를 바꿔서 돌고 있는 작업이 더 쓰지 못하게 한다(`withRun`이 LeaseLost로 멈춘다)
+ */
+export async function cancelRun(tx: any, sourceId: number, now: Date) {
+  await closeFailed(tx, sourceId, "web_canceled", now);
+  await tx.update(sources).set({ config: mergeConfig({ runToken: rand(12) }) }).where(eq(sources.id, sourceId));
 }
 async function failRun(R: Run, code: string): Promise<Ended> {
   await withRun(R, async (tx) => {
