@@ -405,7 +405,7 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 ```bash
 # Local-only backend secrets: gencow/.env
-OPENAI_API_KEY=sk-your-key-here
+OPENAI_API_KEY=sk-...
 ```
 
 ---

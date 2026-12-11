@@ -132,7 +132,7 @@ function resolveTransportModelId(state: GencowProviderState, modelId: string): s
 
 function createTransport(state: GencowProviderState): OpenAITransport {
   return createOpenAI({
-    apiKey: state.apiKey || "sk-not-configured",
+    apiKey: state.apiKey || "not-configured",
     ...(state.proxyUrl ? { baseURL: state.proxyUrl } : {}),
     ...(state.headers ? { headers: state.headers } : {}),
     fetch: createInstrumentedFetch(state.fetch, state),

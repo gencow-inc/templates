@@ -5,8 +5,8 @@ import { PUBLIC_ROUTES, handlePublic, publicRoutes, type PublicPath } from "../g
 import { readToken, signToken } from "../gencow/lib/token.ts";
 import { core, eq, httpError, makeEnv, seedDoc, type Env } from "./harness.ts";
 
-const SECRET = "test-secret-0123456789-abcdefghijklmnopqrstuvwxyz";
-process.env.RAG_APP_SECRET = SECRET;
+const APP_SECRET = "test-secret-0123456789-abcdefghijklmnopqrstuvwxyz";
+process.env.RAG_APP_SECRET = APP_SECRET;
 
 type Res = { status: number; type: string; body: any; events: { event: string; data: any }[]; text: string };
 /** `as`가 있으면 그 사용자로 로그인한 요청, 없으면 로그인하지 않은 요청 */
@@ -161,7 +161,7 @@ test("게시 전, 멈춤, 삭제, 비밀값 없음이면 모든 경로가 AGENT_
   assert.deepEqual(await all(), ["AGENT_UNAVAILABLE"]);
   await e.run(owner, "agent_set_paused", { agentId: a.agentId, paused: false });
   delete process.env.RAG_APP_SECRET;
-  try { assert.deepEqual(await all(), ["AGENT_UNAVAILABLE"]); assert.deepEqual((await call(e, "home", {})).body.agents, []); } finally { process.env.RAG_APP_SECRET = SECRET; }
+  try { assert.deepEqual(await all(), ["AGENT_UNAVAILABLE"]); assert.deepEqual((await call(e, "home", {})).body.agents, []); } finally { process.env.RAG_APP_SECRET = APP_SECRET; }
   await e.run(owner, "agent_delete", { agentId: a.agentId, confirmName: "가게 A" });
   assert.deepEqual(await all(), ["AGENT_UNAVAILABLE"]);
   assert.equal(e.ai.total, 0);
@@ -204,7 +204,7 @@ test("게시할 수 없는 까닭과 비용 경고", async () => {
   const q = await e.run(owner, "publish_preview", { agentId: a.agentId });
   assert.deepEqual([q.blockers, q.warnings], [[], ["COSTLY_MODEL"]]);
   delete process.env.RAG_APP_SECRET;
-  try { assert.deepEqual((await e.run(owner, "publish_preview", { agentId: a.agentId })).blockers, ["NO_APP_SECRET"]); } finally { process.env.RAG_APP_SECRET = SECRET; }
+  try { assert.deepEqual((await e.run(owner, "publish_preview", { agentId: a.agentId })).blockers, ["NO_APP_SECRET"]); } finally { process.env.RAG_APP_SECRET = APP_SECRET; }
 });
 
 test("한도 1 남은 상태의 동시 요청: AI 생성은 한 번, 나머지는 제한", async () => {

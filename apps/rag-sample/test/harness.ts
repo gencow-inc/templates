@@ -83,7 +83,7 @@ export function fakeStorage() {
   };
 }
 
-export const httpError = (status: number) => Object.assign(new Error("provider failed sk-secret-do-not-log"), { status });
+export const httpError = (status: number) => Object.assign(new Error("provider failed sk-secret-log"), { status });
 
 /** 대본을 받는 가짜 AI. 호출 수를 센다("거절한 요청의 AI 호출 0"의 근거) */
 export type FakeScript = {
