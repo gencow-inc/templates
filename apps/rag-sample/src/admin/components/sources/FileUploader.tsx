@@ -18,6 +18,8 @@ const FORMATS = "TXT, Markdown, CSV, 글자가 있는 PDF, DOCX, XLSX, PPTX, HWP
 type Row = { key: number; uploadKey: string; file: File; state: "wait" | "rejected" | "uploading" | "done" | "same" | "failed"; message?: string };
 /** 서버의 답을 받지 못했다(연결이 끊김, 플랫폼이 요청을 거절함). 저장됐을 수도 있다 */
 const NO_REPLY = "서버의 응답을 받지 못했습니다. 올라갔을 수도 있습니다. 다시 시도해도 같은 파일은 한 번만 들어갑니다";
+const GAP_MS = 1000, RETRY_MS = [3000, 6000, 12000, 20000];
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
 
 function checkFile(f: File): string | null {
@@ -46,7 +48,12 @@ export function FileUploader({ agentId, disabled, disabledReason }: { agentId: n
     for (const [i, row] of waiting.entries()) {
       patch(row.key, { state: "uploading", message: undefined });
       try {
-        const r = await upload(row.file, agentId, row.uploadKey);
+        // 연달아 올리면 플랫폼의 작업 등록 한도(429)에 걸려 답이 오지 않는다. uploadKey가 같으면 한 번만 들어가므로 물러나며 다시 보낸다
+        let r: Awaited<ReturnType<typeof upload>> | undefined;
+        for (let attempt = 0; ; attempt++) {
+          try { r = await upload(row.file, agentId, row.uploadKey); break; }
+          catch (e) { if (e instanceof ActionFailure || attempt >= RETRY_MS.length) throw e; await sleep(RETRY_MS[attempt]); }
+        }
         patch(row.key, r.status === "duplicate" ? { state: "same", message: `내용이 같은 자료 "${r.title}"` } : { state: "done" });
       }
       catch (e) {
@@ -54,6 +61,7 @@ export function FileUploader({ agentId, disabled, disabledReason }: { agentId: n
         // 한도에 닿으면 남은 파일도 들어가지 않는다. 더 보내지 않는다
         if (errCode(e) === "QUOTA_EXCEEDED") { for (const rest of waiting.slice(i + 1)) patch(rest.key, { state: "failed", message: "자료 한도에 닿아 올리지 않았습니다. 쓰지 않는 자료를 지운 뒤 다시 시도하세요" }); break; }
       }
+      if (i < waiting.length - 1) await sleep(GAP_MS);
     }
     setBusy(false);
   };
