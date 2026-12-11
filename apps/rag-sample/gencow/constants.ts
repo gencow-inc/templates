@@ -117,6 +117,8 @@ export const VIEW_RATE = { max: 120, windowSec: 60 };
 export const SESSION_RATE = { max: 20, windowSec: 60 };
 export const HISTORY_RATE = { max: 60, windowSec: 60 };
 export const FEEDBACK_RATE = { max: 30, windowSec: 60 };
+/** 원본 파일 받기. 한 번에 파일 하나를 내려 주므로 다른 칸보다 좁다 */
+export const FILE_RATE = { max: 20, windowSec: 60 };
 /** 토큰이 틀린 chat 요청도 세는 IP 칸. 정상 방문자의 에이전트별 제한과 따로다(우리 결정: 에이전트 설정의 최댓값) */
 export const BAD_TOKEN_RATE = { max: 60, windowSec: 60 };
 /** 가장 긴 속도 제한 창보다 길게. 그보다 오래된 카운터는 지운다 */

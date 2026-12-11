@@ -4,7 +4,7 @@
  */
 import { authedFetch } from "@/lib/client";
 import type { ChatTransport } from "../shared/chat-controller";
-import type { Home, PublicMessage } from "../shared/protocol";
+import type { Home, PublicEvidence, PublicMessage } from "../shared/protocol";
 import { TransportError, disconnected, knownResult, readAnswerStream } from "../shared/sse";
 
 const TOKEN_KEY = "rag-guest", AGENT_KEY = "rag-agent";
@@ -41,6 +41,20 @@ async function asMe<T>(signedIn: boolean, fn: (token?: string) => Promise<T>): P
   }
 }
 
+/** 응답 헤더의 파일 이름(filename*=UTF-8''…) */
+const nameOf = (res: Response) => {
+  const h = res.headers.get("content-disposition") ?? "";
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(h)?.[1], plain = /filename="([^"]*)"/i.exec(h)?.[1];
+  try { return star ? decodeURIComponent(star) : plain || "file"; } catch { return plain || "file"; }
+};
+/** 파일 응답을 브라우저의 내려받기로 넘긴다. 실패하면 JSON 오류다 */
+async function saveFile(res: Response) {
+  if (!res.ok || (res.headers.get("content-type") ?? "").includes("json")) { await unwrap(res); throw disconnected(); }
+  const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
+  a.href = url; a.download = nameOf(res); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 /** 고른 챗봇 하나와의 통신 */
 export function landingTransport(agent: string, signedIn: boolean): ChatTransport {
   const call = <T = unknown>(path: string, body: object = {}) => asMe(signedIn, (token) => post<T>(path, { token, agent, ...body }));
@@ -53,5 +67,7 @@ export function landingTransport(agent: string, signedIn: boolean): ChatTranspor
     history: () => call<{ conversationId: number | null; messages: PublicMessage[] }>("history"),
     end: async (conversationId) => { await call("conversation/end", { conversationId }); },
     feedback: async (conversationId, seq, value) => { await call("feedback", { conversationId, seq, value }); },
+    evidence: async (conversationId, seq) => (await call<{ items: PublicEvidence[] }>("evidence", { conversationId, seq })).items,
+    file: (conversationId, seq, no) => asMe(signedIn, async (token) => saveFile(await send("file", { token, agent, conversationId, seq, no }))),
   };
 }

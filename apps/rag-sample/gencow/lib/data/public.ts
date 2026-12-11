@@ -5,7 +5,7 @@
  * DB 객체를 밖으로 내보내지 않는다.
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { agentGuardrails, agents, blocks, conversations, messages, settings, visitors } from "../../schema";
+import { agentGuardrails, agents, blocks, chunks, conversations, documents, messages, settings, sources, visitors } from "../../schema";
 import { user } from "../../schema-auth";
 import { HISTORY_PAGE, IDLE_END_MS, VISITOR_RESUME_MS, VISITOR_TOKEN_TTL_MS } from "../../constants";
 import { readConfig, type AgentConfig } from "../config";
@@ -15,7 +15,7 @@ import { overLimit } from "../ratelimit";
 import { isActive, isAdmin } from "../roles";
 import { searchStore } from "../search";
 import { readToken, signToken } from "../token";
-import type { HomeAgent } from "../../shared/protocol";
+import type { HomeAgent, PublicEvidence } from "../../shared/protocol";
 import type { Ctx } from "../types";
 import { asVerified, type AnswerStores, type ConversationRow, type MessageRow, type Owner, type VerifiedAgentId } from "./types";
 
@@ -113,3 +113,35 @@ export async function conversationMessages(ctx: Ctx, agentId: VerifiedAgentId, c
 }
 export const endByOwner = (ctx: Ctx, agentId: VerifiedAgentId, conversationId: number) => endConversation(publicDb(ctx), agentId, conversationId, "visitor");
 export const rateMessage = (ctx: Ctx, agentId: VerifiedAgentId, conversationId: number, seq: number, value: "up" | "down" | null) => setFeedback(publicDb(ctx), agentId, conversationId, seq, value);
+
+// ── 근거와 원본 파일 ───────────────────────────────
+/** 방문자에게 보이는 답의 근거 목록: 답에 인용한 것만. publicMessage의 출처와 같은 조건이다 */
+async function citedRefs(ctx: Ctx, agentId: VerifiedAgentId, conversationId: number, seq: number) {
+  const [m] = await publicDb(ctx).select({ state: messages.state, noCitation: messages.noCitation, evidence: messages.evidence }).from(messages)
+    .where(and(eq(messages.agentId, agentId), eq(messages.conversationId, conversationId), eq(messages.seq, seq), eq(messages.role, "assistant"))).limit(1);
+  if (!m || m.state !== "answered" || m.noCitation) return [];
+  return (m.evidence ?? []).filter((r: { cited: boolean }) => r.cited).sort((a: { no: number }, b: { no: number }) => a.no - b.no);
+}
+/** 이 대화의 이 답이 인용한 조각의 글. 점수와 안 쓴 조각은 주지 않는다. 대화의 주인은 부르는 쪽이 이미 확인했다 */
+export async function citedEvidence(ctx: Ctx, agentId: VerifiedAgentId, conversationId: number, seq: number): Promise<PublicEvidence[]> {
+  const refs = await citedRefs(ctx, agentId, conversationId, seq);
+  if (!refs.length) return [];
+  const rows: { chunkId: number; documentId: number; section: { path: string[] }; text: string; hasFile: string | null }[] = await publicDb(ctx)
+    .select({ chunkId: chunks.id, documentId: chunks.documentId, section: chunks.sectionRef, text: chunks.text, hasFile: documents.storageKey })
+    .from(chunks).innerJoin(documents, eq(documents.id, chunks.documentId))
+    .where(and(eq(chunks.agentId, agentId), eq(documents.agentId, agentId), inArray(chunks.id, refs.map((r: { chunkId: number }) => r.chunkId))));
+  const byId = new Map(rows.map((r) => [r.chunkId, r]));
+  return refs.map((r: { no: number; title: string; url?: string; chunkId: number; documentId: number }) => {
+    const c = byId.get(r.chunkId), same = c && c.documentId === r.documentId ? c : undefined;
+    return { no: r.no, title: r.title, section: (same?.section?.path ?? []).join(" > "), text: same?.text ?? null, ...(r.url ? { url: r.url } : {}), file: !!same?.hasFile };
+  });
+}
+/** 인용한 근거 `no`의 원본 파일. 인용하지 않았거나 올린 파일이 아니면 null */
+export async function citedFile(ctx: Ctx, agentId: VerifiedAgentId, conversationId: number, seq: number, no: number): Promise<{ storageKey: string; filename: string } | null> {
+  const ref = (await citedRefs(ctx, agentId, conversationId, seq)).find((r: { no: number }) => r.no === no);
+  if (!ref) return null;
+  const [d] = await publicDb(ctx).select({ storageKey: documents.storageKey, title: documents.title, config: sources.config }).from(documents).innerJoin(sources, eq(sources.id, documents.sourceId))
+    .where(and(eq(documents.id, ref.documentId), eq(documents.agentId, agentId), eq(sources.agentId, agentId), eq(sources.type, "file"))).limit(1);
+  if (!d?.storageKey) return null;
+  return { storageKey: d.storageKey, filename: String(d.config?.filename || d.title || "file") };
+}

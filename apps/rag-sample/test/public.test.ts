@@ -327,3 +327,58 @@ test("이어서 보기: 끊긴 답에 붙고 이력에도 붙은 글이 보인�
   assert.equal(code(await next(await guest(e), "c3")), "NOT_FOUND");
   assert.equal(code(await next(who.token, "c4", { conversationId: undefined })), "VALIDATION_FAILED");
 });
+
+/** 올린 파일 하나를 자료로 넣는다(저장소에 원본을 두고 문서에 연결한다) */
+async function seedFile(e: Env, agentId: number, title: string, filename: string, bytes: string, marker: string) {
+  const seeded = await seedDoc(e, agentId, { type: "file", title, chunks: [`휴가 규정: 연차는 15일입니다. ${marker}`] });
+  const key = await (e.ctx as any).storage.storeBuffer(Buffer.from(bytes), filename, "application/octet-stream");
+  await e.ctx.system.update(core.documents).set({ storageKey: key }).where(eq(core.documents.id, seeded.documentId));
+  await e.ctx.system.update(core.sources).set({ config: { filename } }).where(eq(core.sources.id, seeded.sourceId));
+  return seeded;
+}
+const raw = async (e: Env, body: unknown, ip = "203.0.113.10") => {
+  const request = { headers: { "cf-connecting-ip": ip }, text: async () => JSON.stringify(body) };
+  const res = await handlePublic(e.ctx.anon, "file", request);
+  return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) };
+};
+
+test("근거 보기와 원본 받기: 인용한 근거의 글과 올린 파일만, 자기 대화에서만 준다", async () => {
+  const { e, a } = await setup();
+  await seedFile(e, a.agentId, "휴가규정", "휴가규정(25.01.01).hwp", "원본바이트", "첨부표식");
+  const token = await guest(e), other = await guest(e, undefined, "198.51.100.5");
+  const r = await ask(e, { token }, a.id, "연차는 며칠인가요 휴가 규정");
+  assert.equal(r.status, 200, r.text);
+  const { conversationId, message } = r.body.result;
+  const cited = message.sources.find((s: any) => s.title === "휴가규정");
+  assert.ok(cited, JSON.stringify(message.sources));
+
+  const ev = await call(e, "evidence", { token, agent: a.id, conversationId, seq: message.seq });
+  assert.equal(ev.status, 200, ev.text);
+  const item = ev.body.items.find((x: any) => x.no === cited.no);
+  assert.ok(item.text.includes("첨부표식") && item.file === true);
+  assert.deepEqual(Object.keys(item).sort(), ["file", "no", "section", "text", "title"], "내부 번호와 점수는 주지 않는다");
+  assert.ok(ev.body.items.every((x: any) => message.sources.some((s: any) => s.no === x.no)), "인용한 것만");
+
+  const f = await raw(e, { token, agent: a.id, conversationId, seq: message.seq, no: cited.no });
+  assert.equal(f.status, 200);
+  assert.equal(f.bytes.toString(), "원본바이트");
+  assert.equal(f.headers.get("content-type"), "application/octet-stream");
+  assert.equal(f.headers.get("x-content-type-options"), "nosniff");
+  assert.match(f.headers.get("content-disposition")!, /^attachment; filename=".*"; filename\*=UTF-8''%ED%9C%B4%EA%B0%80/);
+
+  // 다른 사람의 대화, 인용하지 않은 번호, 없는 답은 모두 같은 "없음"
+  for (const body of [{ token: other, agent: a.id, conversationId, seq: message.seq, no: cited.no }, { token, agent: a.id, conversationId, seq: message.seq, no: 99 }, { token, agent: a.id, conversationId, seq: 9999, no: cited.no }])
+    assert.equal((await raw(e, body)).status, 404, JSON.stringify(body));
+  assert.equal((await call(e, "evidence", { token: other, agent: a.id, conversationId, seq: message.seq })).status, 404);
+  assert.equal((await call(e, "evidence", { token, agent: a.id, conversationId, seq: 1 })).body.items.length, 0, "질문 글에는 근거가 없다");
+});
+
+test("올린 파일이 아닌 근거에는 받을 파일이 없다", async () => {
+  const { e, a } = await setup();
+  const token = await guest(e);
+  const r = await ask(e, { token }, a.id, "환불은 언제까지 신청하나요?");
+  const { conversationId, message } = r.body.result, no = message.sources[0].no;
+  const ev = await call(e, "evidence", { token, agent: a.id, conversationId, seq: message.seq });
+  assert.equal(ev.body.items[0].file, false);
+  assert.equal((await raw(e, { token, agent: a.id, conversationId, seq: message.seq, no })).status, 404);
+});

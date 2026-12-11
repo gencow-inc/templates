@@ -139,7 +139,7 @@ export const documents = pgTable("documents", {
   agentId: agentRef(),
   title: text("title").notNull(),
   url: text("url"),
-  /** 올린 파일의 저장소 id(비공개. 방문자에게 내려 주지 않는다) */
+  /** 올린 파일의 저장소 id(id는 비공개). 방문자에게는 답이 인용한 근거의 원본만 `/api/public/file`로 내려 준다 */
   storageKey: text("storage_key"),
   mimeType: text("mime_type"),
   /** 읽은 글. 색인이 이 글에서 조각을 만든다 */
