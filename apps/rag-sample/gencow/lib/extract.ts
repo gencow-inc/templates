@@ -20,6 +20,8 @@ export type ExtractResult =
 
 export const extOf = (name: string) => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(name.trim()); return m ? m[1].toLowerCase() : ""; };
 export const isSupported = (name: string) => (SUPPORTED_EXT as readonly string[]).includes(extOf(name));
+/** 플랫폼의 문서 변환을 거쳐야 하는 형식인가 */
+export const needsConvert = (name: string) => (CONVERT_EXT as readonly string[]).includes(extOf(name));
 /** 저장할 글: 공통 정리(NFC, 제어 문자 제거)에 BOM 제거를 더한다 */
 export const cleanExtracted = (s: string) => cleanText(s).replace(/\ufeff/g, "");
 
@@ -30,7 +32,7 @@ export async function extractText(name: string, bytes: Uint8Array, opts: { maxBy
   if (!isSupported(name)) return { status: "skipped", reason: "unsupported" };
   if (bytes.byteLength > (opts.maxBytes ?? MAX_FILE_BYTES)) return { status: "skipped", reason: "too_large" };
   if (bytes.byteLength === 0) return { status: "skipped", reason: "empty" };
-  if ((CONVERT_EXT as readonly string[]).includes(ext)) return { status: "convert" };
+  if (needsConvert(name)) return { status: "convert" };
   const maxChars = opts.maxChars ?? MAX_EXTRACT_CHARS;
   let read: { text: string; truncated: boolean };
   try { read = decode(bytes, maxChars); } catch { return { status: "failed", reason: "corrupt" }; }

@@ -19,6 +19,7 @@ import { WebPagesView } from "../../components/sources/WebPagesView";
 import type { WebDetail } from "../../components/sources/web";
 import { usePolling } from "../../components/sources/usePolling";
 import { errText, query, setQuery, useAct, useCall, useRead } from "../../lib/hooks";
+import { useRetrySource } from "../../lib/upload";
 import { download, fmtNum, fmtTime } from "../../lib/format";
 import { useSelectionStore } from "../../stores/selectionStore";
 import type { AgentInfo, SourceExport, SourceItem, SourceList } from "../../lib/types";
@@ -191,7 +192,7 @@ function Filters({ filters }: { filters: { q: string; type: string; status: stri
 }
 
 function RowMenu({ agentId, source: s, open, onExport }: { agentId: number; source: SourceItem; open: (o: Open) => void; onExport: () => void }) {
-  const act = useAct();
+  const act = useAct(), retry = useRetrySource();
   const [busy, wrap] = useBusy();
   const reading = isBusySource(s);
   return (
@@ -202,7 +203,7 @@ function RowMenu({ agentId, source: s, open, onExport }: { agentId: number; sour
         {(s.type === "text" || s.type === "qa") && <DropdownMenuItem disabled={reading} onClick={() => open({ kind: "edit", id: s.id, title: s.title })}>고치기{reading && " (읽는 중)"}</DropdownMenuItem>}
         <DropdownMenuItem disabled={reading} onClick={() => open({ kind: "rename", source: s })}>이름 바꾸기{reading && " (읽는 중)"}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => void wrap(() => act("source_set_enabled", { agentId, sourceId: s.id, enabled: !s.enabled }), s.enabled ? "껐습니다. 바로 검색에서 빠집니다." : "켰습니다.")}>{s.enabled ? "끄기" : "켜기"}</DropdownMenuItem>
-        <DropdownMenuItem disabled={reading} onClick={() => void wrap(() => act(s.type === "web" && s.status !== "failed" ? "web_resync" : "source_retry", { agentId, sourceId: s.id }), "다시 읽습니다.")}>다시 읽기{reading && " (읽는 중)"}</DropdownMenuItem>
+        <DropdownMenuItem disabled={reading} onClick={() => void wrap(() => (s.type === "web" && s.status !== "failed" ? act("web_resync", { agentId, sourceId: s.id }) : retry(agentId, s.id)), "다시 읽습니다.")}>다시 읽기{reading && " (읽는 중)"}</DropdownMenuItem>
         {s.type !== "web" && <DropdownMenuItem onClick={onExport}>내보내기{s.type === "file" ? " (뽑은 글)" : ""}</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={() => open({ kind: "delete", ids: [s.id], name: `"${s.title}" 자료` })}>삭제</DropdownMenuItem>

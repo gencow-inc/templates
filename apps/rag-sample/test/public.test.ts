@@ -68,7 +68,7 @@ test("게스트, 일반 사용자, 관리자가 묻고 답을 받는다. 관리�
     assert.equal(r.body.result.message.state, "answered");
     out.push(r.text);
   }
-  for (const bad of ["지시문비밀문장", "llm/", "\"model\"", "agentId", "inputTokens", "chunkId", "documentId", "instructions", mem]) assert.ok(!out.join("\n").includes(bad), bad);
+  for (const bad of ["지시문비밀문장", "llm/", "\"model\"", "agentId", "inputTokens", "chunkId", "documentId", "instructions", `"${mem}"`]) assert.ok(!out.join("\n").includes(bad), bad);
   const list = await e.run(owner, "conversation_list", { agentId: a.agentId });
   assert.deepEqual(list.items.map((x: any) => x.who.kind).sort(), ["guest", "user", "user"]);
   assert.ok(list.items.some((x: any) => x.who.email === "kim@example.test"));

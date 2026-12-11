@@ -2,7 +2,7 @@
  * gencow/actions/sources.ts — 자료: 파일, 글, Q&A. 파일 올리기는 uploads.ts가 `uploadFileSource`를 부른다. 웹 자료만의 액션은 web-sources.ts다.
  * 저장하면 `queued`가 되고 수집 작업(lib/ingest.ts)이 읽는다. 삭제와 끄기는 같은 트랜잭션에서 검색 대상에서 빠진다.
  */
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { agents, chunks, documents, sources } from "../schema";
 import { agentCharLimit } from "../lib/char-limit";
 import { BULK_MAX, FILE_NAME_MAX, LIST_PAGE, MAX_AGENT_SOURCES, MAX_EXTRACT_CHARS, MAX_FILE_BYTES, QA_MAX_QUESTIONS, QA_QUESTION_MAX, TITLE_MAX } from "../constants";
@@ -10,8 +10,8 @@ import { AppError, invalid, notFound } from "../lib/errors";
 import { audit } from "../lib/audit";
 import { charLength, cleanFileName, cleanName, isBlank, iso, sha256Bytes, toCsv } from "../lib/pure";
 import { qaContent } from "../lib/chunk";
-import { cleanExtracted, extOf, isSupported } from "../lib/extract";
-import { deleteFiles, enqueueIngest } from "../lib/ingest";
+import { cleanExtracted, extOf, isSupported, needsConvert } from "../lib/extract";
+import { converting, deleteFiles, enqueueIngest, type ConvertTicket } from "../lib/ingest";
 import { enqueueWeb, retryWeb, WEB_ERROR_TEXT, type WebConfig } from "../lib/web/collect";
 import { teamAgent } from "../lib/data/team";
 import type { VerifiedAgentId } from "../lib/data/types";
@@ -67,20 +67,60 @@ export async function assertRoom(db: any, agentId: number) {
 // ── 만들기와 고치기 ──────────────────────────────────
 type NewSource = { type: "file" | "text" | "qa"; title: string; config: Record<string, unknown>; content?: string; storageKey?: string; mimeType?: string };
 
-async function createSource(ctx: Ctx, actor: Actor, agentId: VerifiedAgentId, v: NewSource, check?: (tx: any) => Promise<void>): Promise<number> {
+async function createSource(ctx: Ctx, actor: Actor, agentId: VerifiedAgentId, v: NewSource, check?: (tx: any) => Promise<void>): Promise<{ sourceId: number; convert?: ConvertTicket }> {
   const at = nowOf(ctx), now = new Date(at);
-  const sourceId: number = await ctx.db.transaction(async (tx: any) => {
+  const mark = v.type === "file" && needsConvert(String(v.config.filename ?? "")) ? converting(now) : null;
+  const made: { sourceId: number; documentId: number } = await ctx.db.transaction(async (tx: any) => {
     // 에이전트 행을 잠가 동시 만들기가 자료 수 상한을 함께 넘지 못하게 한다
     const [agent] = await tx.select({ deletedAt: agents.deletedAt }).from(agents).where(eq(agents.id, agentId)).for("no key update");
     if (!agent || agent.deletedAt) throw notFound();
     await check?.(tx);
     await assertRoom(tx, agentId);
     const [s] = await tx.insert(sources).values({ agentId, type: v.type, title: v.title, config: v.config, createdBy: actor.userId, createdAt: now, updatedAt: now }).returning({ id: sources.id });
-    await tx.insert(documents).values({ sourceId: s.id, agentId, title: v.title, content: v.content ?? null, storageKey: v.storageKey ?? null, mimeType: v.mimeType ?? null, createdAt: now, updatedAt: now });
-    return s.id;
+    const [d] = await tx.insert(documents).values({ sourceId: s.id, agentId, title: v.title, content: v.content ?? null, storageKey: v.storageKey ?? null, mimeType: v.mimeType ?? null, createdAt: now, updatedAt: now, ...(mark ?? {}) }).returning({ id: documents.id });
+    return { sourceId: s.id, documentId: d.id };
   });
-  await enqueueIngest(ctx.db, ctx.scheduler, agentId, sourceId, at);
-  return sourceId;
+  // 변환하는 문서에도 작업을 넣는다. 작업은 변환이 제시간에 끝나는지 지켜본다
+  await enqueueIngest(ctx.db, ctx.scheduler, agentId, made.sourceId, at);
+  return { sourceId: made.sourceId, ...(mark ? { convert: { documentId: made.documentId, token: mark.convertToken } } : {}) };
+}
+
+/** 응답을 잃어 시작하지 못했을 수 있는 변환의 표. 두 번 시작돼도 먼저 끝난 것만 쓴다 */
+async function openTicket(db: any, sourceId: number): Promise<{ convert?: ConvertTicket }> {
+  const [d] = await db.select({ id: documents.id, token: documents.convertToken }).from(documents).where(and(eq(documents.sourceId, sourceId), eq(documents.status, "converting"))).limit(1);
+  return d?.token ? { convert: { documentId: d.id, token: d.token } } : {};
+}
+
+/** 글을 아직 얻지 못한 파일의 문서 */
+async function unreadFile(db: any, agentId: VerifiedAgentId, sourceId: number): Promise<{ id: number; storageKey: string | null; mimeType: string | null } | null> {
+  const [d] = await db.select({ id: documents.id, storageKey: documents.storageKey, mimeType: documents.mimeType }).from(documents).where(and(eq(documents.sourceId, sourceId), eq(documents.agentId, agentId), isNull(documents.content))).limit(1);
+  return d ?? null;
+}
+
+/**
+ * 변환하지 못한 문서의 "다시 읽기". 플랫폼은 파일을 올린 사람에게만 변환을 허락하므로, 누른 사람의 이름으로 파일을 다시 저장하고 새 표를 준다.
+ * 변환할 문서가 아니면 null이고, 부르는 쪽이 색인만 다시 한다.
+ */
+async function retryConvert(ctx: Ctx, agentId: VerifiedAgentId, sourceId: number, at: number): Promise<ConvertTicket | null> {
+  const [s] = await ctx.db.select({ type: sources.type, config: sources.config, status: sources.status }).from(sources).where(and(eq(sources.id, sourceId), eq(sources.agentId, agentId))).limit(1);
+  const filename = String(s?.config?.filename ?? "");
+  if (s?.type !== "file" || !needsConvert(filename)) return null;
+  notBusy(s);
+  const old = await unreadFile(ctx.db, agentId, sourceId);
+  if (!old) return null;
+  const file = old.storageKey ? await ctx.storage.get(old.storageKey).catch(() => null) : null;
+  if (!file?.buffer) throw invalid(`${SOURCE_ERROR_TEXT.missing_file}.`);
+  const storageKey: string = await ctx.storage.storeBuffer(Buffer.from(file.buffer), filename, old.mimeType ?? "application/octet-stream");
+  const now = new Date(at), mark = converting(now);
+  try {
+    await ctx.db.transaction(async (tx: any) => {
+      notBusy(await lockSource(tx, agentId, sourceId));
+      await tx.update(documents).set({ ...mark, storageKey, updatedAt: now }).where(and(eq(documents.id, old.id), eq(documents.agentId, agentId)));
+      await tx.update(sources).set({ status: "queued", error: null, updatedAt: now }).where(eq(sources.id, sourceId));
+    });
+  } catch (e) { await deleteFiles(ctx.storage, [storageKey]); throw e; }
+  await deleteFiles(ctx.storage, [old.storageKey!]);
+  return { documentId: old.id, token: mark.convertToken };
 }
 
 /** 이 에이전트의 자료 한 줄을 잠근다 */
@@ -89,7 +129,7 @@ export async function lockSource(tx: any, agentId: VerifiedAgentId, sourceId: nu
   if (!s) throw notFound();
   return s;
 }
-const notBusy = (s: Source) => { if (BUSY.includes(s.status)) throw new AppError("SOURCE_BUSY"); };
+const notBusy = (s: Pick<Source, "status">) => { if (BUSY.includes(s.status)) throw new AppError("SOURCE_BUSY"); };
 const requeued = (now: Date) => ({ status: "pending", attempts: 0, errorCode: null, convertToken: null, updatedAt: now });
 
 /** 글·Q&A 고치기. 새 조각이 준비될 때까지 옛 조각이 답한다 */
@@ -129,7 +169,7 @@ export async function saveQaSource(ctx: Ctx, actor: Actor, agentId: VerifiedAgen
   const content = qaContent(questions, answer);
   if (content.length > MAX_EXTRACT_CHARS) throw invalid(`질문과 답은 합해 ${MAX_EXTRACT_CHARS.toLocaleString("ko-KR")}자까지입니다.`);
   const v: NewSource = { type: "qa", title, config: { questions, answer }, content };
-  if (input.sourceId === undefined) return { sourceId: await createSource(ctx, actor, agentId, v) };
+  if (input.sourceId === undefined) return { sourceId: (await createSource(ctx, actor, agentId, v)).sourceId };
   await updateSource(ctx, agentId, input.sourceId, v);
   return { sourceId: input.sourceId };
 }
@@ -160,14 +200,14 @@ class SameFile { constructor(readonly found: { id: number; title: string }) {} }
 /** 판정, 형식·크기·한도 검사를 지난 파일만 비공개 저장소에 둔다. 원본은 방문자에게 내려 주지 않는다 */
 /** 화면이 파일마다 정해 다시 보내도 같은 값. 응답을 받지 못해 다시 올려도 자료가 둘이 되지 않게 한다 */
 const UPLOAD_KEY = /^[A-Za-z0-9_-]{8,64}$/;
-export type UploadResult = { sourceId: number; status: "queued"; reused?: boolean } | { sourceId: number; status: "duplicate"; title: string };
+export type UploadResult = { sourceId: number; status: "queued"; reused?: boolean; convert?: ConvertTicket } | { sourceId: number; status: "duplicate"; title: string };
 export async function uploadFileSource(ctx: Ctx, actor: Actor, agentId: unknown, file: Blob & { name?: string }, uploadKey?: unknown): Promise<UploadResult> {
   const { id } = await teamAgent(ctx, actor, agentId, "source.write");
   const key = typeof uploadKey === "string" && UPLOAD_KEY.test(uploadKey) ? uploadKey : null;
   if (uploadKey !== undefined && uploadKey !== null && !key) throw invalid("올리기 번호가 올바르지 않습니다.");
   if (key) { // 앞선 요청이 저장까지 하고 응답만 잃었다
     const [done] = await ctx.db.select({ id: sources.id }).from(sources).where(and(eq(sources.agentId, id), eq(sources.type, "file"), sql`${sources.config}->>'uploadKey' = ${key}`)).limit(1);
-    if (done) return { sourceId: done.id, status: "queued", reused: true };
+    if (done) return { sourceId: done.id, status: "queued", reused: true, ...(await openTicket(ctx.db, done.id)) };
   }
   const filename = uploadName(String(file?.name ?? "")), size = Number(file?.size ?? 0);
   if (!filename || !isSupported(filename)) throw new AppError("FILE_TYPE_UNSUPPORTED");
@@ -187,12 +227,12 @@ export async function uploadFileSource(ctx: Ctx, actor: Actor, agentId: unknown,
   const storageKey: string = await ctx.storage.storeBuffer(buf, filename, mimeType);
   const base = filename.replace(/\.[A-Za-z0-9]{1,8}$/, "").trim() || filename;
   try {
-    const sourceId = await createSource(ctx, actor, id, { type: "file", title: [...base].slice(0, TITLE_MAX).join(""), config: { filename, sizeBytes: buf.byteLength, ext: extOf(filename), sha256: hash, ...(key ? { uploadKey: key } : {}) }, storageKey, mimeType }, async (tx) => {
+    const made = await createSource(ctx, actor, id, { type: "file", title: [...base].slice(0, TITLE_MAX).join(""), config: { filename, sizeBytes: buf.byteLength, ext: extOf(filename), sha256: hash, ...(key ? { uploadKey: key } : {}) }, storageKey, mimeType }, async (tx) => {
       // 같은 파일을 동시에 올린 다른 요청이 먼저 넣었는지 잠금 안에서 다시 본다
       const raced = await sameFile(tx, id, hash, filename, buf.byteLength);
       if (raced) throw new SameFile(raced);
     });
-    return { sourceId, status: "queued" };
+    return { ...made, status: "queued" };
   } catch (e) {
     // 행을 만들지 못했으면 파일을 남기지 않는다. 행이 생긴 뒤의 실패(작업 넣기)는 안전망이 이어 한다
     const kept = await ctx.db.select({ id: documents.id }).from(documents).where(and(eq(documents.agentId, id), eq(documents.storageKey, storageKey))).limit(1);
@@ -306,7 +346,7 @@ defineAction({
     const { id } = await teamAgent(ctx, actor, i.agentId, "source.write");
     const title = sourceTitle(i.title), body = longText(i.body, "본문");
     const v: NewSource = { type: "text", title, config: { body }, content: body };
-    if (i.sourceId === undefined) return { sourceId: await createSource(ctx, actor, id, v) };
+    if (i.sourceId === undefined) return { sourceId: (await createSource(ctx, actor, id, v)).sourceId };
     await updateSource(ctx, id, i.sourceId, v);
     return { sourceId: i.sourceId };
   },
@@ -332,7 +372,10 @@ defineAction({
       if (s.title === title) return false;
       notBusy(s);
       // 웹 자료의 문서 제목은 쪽 제목이라 자료 이름만 바꾼다. 나머지는 제목이 색인에 들어가므로 다시 색인한다
-      const again = s.type !== "web";
+      // 아직 변환하지 못한 문서도 이름만 바꾼다. 색인할 글이 없고, 변환은 "다시 읽기"가 시작한다
+      const unread = s.type === "file" && needsConvert(String(s.config.filename ?? "")) && (await unreadFile(tx, id, s.id));
+      if (unread) await tx.update(documents).set({ title }).where(eq(documents.id, unread.id));
+      const again = s.type !== "web" && !unread;
       await tx.update(sources).set({ title, updatedAt: now, ...(again ? { status: "queued", error: null } : {}) }).where(eq(sources.id, s.id));
       if (again) await tx.update(documents).set({ ...requeued(now), title }).where(and(eq(documents.sourceId, s.id), eq(documents.agentId, id)));
       return again;
@@ -380,6 +423,8 @@ defineAction({
   async handler(ctx, actor, i) {
     const { id } = await teamAgent(ctx, actor, i.agentId, "source.write");
     const at = nowOf(ctx), now = new Date(at);
+    const convert = await retryConvert(ctx, id, i.sourceId, at);
+    if (convert) { await enqueueIngest(ctx.db, ctx.scheduler, id, i.sourceId, at); return { ok: true, convert }; }
     const web = await ctx.db.transaction(async (tx: any) => {
       const s = await lockSource(tx, id, i.sourceId);
       notBusy(s);

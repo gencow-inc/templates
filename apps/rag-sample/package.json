@@ -5,27 +5,27 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "@ai-sdk/openai": "^3.0.139",
-    "@ai-sdk/provider": "^3.0.19",
-    "@ai-sdk/provider-utils": "^4.0.65",
+    "@ai-sdk/openai": "3.0.139",
+    "@ai-sdk/provider": "3.0.19",
+    "@ai-sdk/provider-utils": "4.0.65",
     "@base-ui/react": "^1.9.0",
     "@electric-sql/pglite": "^0.4.6",
-    "@gencow/client": "0.2.9",
-    "@gencow/core": "0.1.48",
-    "@gencow/react": "0.2.9",
+    "@gencow/client": "0.2.10",
+    "@gencow/core": "0.2.1",
+    "@gencow/react": "0.2.10",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^6.0.3",
-    "ai": "^6.0.326",
-    "better-auth": "^1.6.9",
+    "ai": "6.0.326",
+    "better-auth": "1.7.11",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-kit": "^1.0.0-rc.4 || ^1.0.0",
-    "drizzle-orm": "^1.0.0-rc.4 || ^1.0.0",
+    "drizzle-orm": "1.0.0-rc.5",
     "fflate": "^0.8.2",
-    "gencow": "0.1.298",
-    "hono": "^4.12.18",
+    "gencow": "0.2.3",
+    "hono": "4.13.17",
     "lucide-react": "^1.77.0",
-    "postgres": "^3.4.9",
+    "postgres": "3.4.9",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "shadcn": "^4.23.0",
@@ -33,13 +33,16 @@
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.5",
     "vite": "^8.1.4",
-    "zod": "^4.4.3",
+    "zod": "4.6.7",
     "zustand": "^5.0.8"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "bun": "^1.4.2",
+    "mammoth": "^1.13.1",
+    "pdf-parse": "^2.4.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   },
@@ -52,5 +55,11 @@
     "db:generate": "gencow db:generate",
     "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
   },
-  "packageManager": "pnpm@10.33.0"
+  "packageManager": "pnpm@10.33.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "bun",
+      "esbuild"
+    ]
+  }
 }

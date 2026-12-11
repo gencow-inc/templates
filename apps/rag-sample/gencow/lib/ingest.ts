@@ -28,6 +28,12 @@ import { logError } from "./errors";
 import type { VerifiedAgentId } from "./data/types";
 
 export const CONVERT_WORKFLOW = "rag.convert";
+/**
+ * 변환을 시작할 표. 플랫폼은 **파일을 올린 사람이 시작한** 워크플로에만 그 파일을 읽게 한다. 예약 작업에는 사용자가 없으므로
+ * 서버가 대신 시작하지 못한다. 액션이 문서에 표를 적어 돌려주고, 그 사람의 화면이 `rag.convert`를 부른다(src/admin/lib/upload.ts).
+ */
+export type ConvertTicket = { documentId: number; token: string };
+export const converting = (now: Date) => ({ status: "converting", convertToken: rand(18), convertStartedAt: now, attempts: 1, errorCode: null });
 const CONVERT_CORPUS = "rag-sample-convert";
 
 type Doc = typeof documents.$inferSelect;
@@ -169,13 +175,8 @@ async function readFile(env: JobEnv, ref: Ref, doc: Doc, source: Source, guard: 
   if (!file?.buffer) { await retryOrFail(env, ref, guard, "missing_file"); return result("retry"); }
   const r = await extractText(String(source.config.filename ?? ""), new Uint8Array(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength));
   if (r.status === "convert") {
-    // 문서: 변환은 워크플로 안에서만 부를 수 있다. 표를 문서에 적고 워크플로를 시작한다. 인자에는 문서 id와 표만 넣는다
-    const token = rand(18);
-    const marked = await withDoc(env, ref, guard, async (tx, d) => { await tx.update(documents).set({ status: "converting", convertToken: token, convertStartedAt: at(env) }).where(eq(documents.id, d.id)); return true; });
-    if (!marked) return result("stale");
-    try { await env.scheduler.runAfter(0, CONVERT_WORKFLOW, { documentId: doc.id, token }, { dedupeKey: `rag-convert:${doc.id}:${token}` }); }
-    catch { await retryOrFail(env, ref, guard, "convert_start_failed"); return result("retry"); }
-    return result("converting");
+    // 변환은 올리거나 "다시 읽기"를 누른 사람의 화면이 시작한다. 여기까지 온 문서는 표 없이 줄에 남은 것이라 다시 읽기를 기다린다
+    await failDoc(env, ref, guard, "convert_start_failed"); return result("failed");
   }
   if (r.status !== "ok") {
     if (PERMANENT.has(r.reason)) { await failDoc(env, ref, guard, r.reason); return result("failed"); }
@@ -269,7 +270,8 @@ export type ConvertOutcome = { outcome: string; chunks: number };
 /**
  * 문서 한 건을 변환해 색인한다. `mimeType`은 항상 application/octet-stream이다(다른 표기는 거절된 기록이 있다).
  * 문서의 convert_token이 넘겨받은 표와 같을 때만 쓴다. 늦게 온 실행이나 두 번 시작된 실행은 아무것도 쓰지 않는다.
- * `visibility`는 "shared"다. 세션 없이 시작한 워크플로에서는 "private"가 실패한 기록이 있다. 이 값은 플랫폼 변환 캐시의 범위다.
+ * `visibility`는 "shared"다("private"는 쓸 수 있는 변환기가 적다). 이 값은 플랫폼 변환의 범위이고, 파일을 공개하는 것이 아니다.
+ * 일시 오류는 이 실행 안에서 MAX_DOC_ATTEMPTS번까지 다시 해 본다. 그래도 안 되면 실패로 닫고 "다시 읽기"를 기다린다.
  * `agentId`는 부르는 쪽(lib/data/system.ts)이 문서 행에서 읽은 값이다.
  */
 export async function runConvert(env: JobEnv, agentId: VerifiedAgentId, input: { documentId: number; token: string }, convert: ConvertFn): Promise<ConvertOutcome> {
@@ -283,8 +285,8 @@ export async function runConvert(env: JobEnv, agentId: VerifiedAgentId, input: {
   const wake = () => enqueueIngest(env.db, env.scheduler, agentId, doc.sourceId, env.now());
   try {
     const filename = String(source.config.filename ?? "document.hwpx"), ext = extOf(filename);
-    let read: Converted;
-    try {
+    let read: Converted | undefined;
+    for (let tried = 1; !read; tried++) try {
       read = fromConversion(ext, await convert({ storageId: doc.storageKey, filename, mimeType: "application/octet-stream", corpus: CONVERT_CORPUS, visibility: "shared", provider: "auto" }));
     } catch (e) {
       // 워크플로 실행기의 멈춤·중단 신호는 실패가 아니다
@@ -295,7 +297,8 @@ export async function runConvert(env: JobEnv, agentId: VerifiedAgentId, input: {
       console.warn("[convert] 변환 실패:", code ?? "unknown");
       const permanent = conversionFailure(ext, e);
       if (permanent) { await failDoc(env, ref, guard, permanent); await wake(); return { outcome: permanent, chunks: 0 }; }
-      await retryOrFail(env, ref, guard, "convert_failed");
+      if (tried < MAX_DOC_ATTEMPTS) continue;
+      await failDoc(env, ref, guard, "convert_failed");
       await wake();
       return { outcome: "convert_failed", chunks: 0 };
     }
