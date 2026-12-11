@@ -4,7 +4,7 @@ export type WebPageItem = {
   documentId: number; url: string; title: string; fetchState: string; stateText: string;
   partial: boolean; charCount: number; selected: boolean; selectable: boolean;
 };
-export type WebOptions = { mode: "page" | "crawl"; url: string; include: string[]; exclude: string[]; includeQuery: boolean; render: "auto" | "always" };
+export type WebOptions = { mode: "page" | "crawl"; url: string; include: string[]; exclude: string[]; includeQuery: boolean; render: "auto" | "always"; depth: number | null };
 export type WebPages = {
   items: WebPageItem[]; total: number; page: number; pageSize: number; tabs: Record<WebTab, number>; config: WebOptions;
   progress: { status: string; discovering: boolean; read: number; found: number; capped: boolean; error: string | null; errorText: string | null };

@@ -31,6 +31,8 @@ export type CrawlRequest = {
   limit: number;
   /** 브라우저로 그린다(JavaScript 실행). 아니면 HTML만 가져온다 */
   render: boolean;
+  /** 시작 쪽에서 링크를 따라갈 깊이의 상한. 없으면 쪽 상한까지. 있으면 사이트맵은 보지 않고 링크만 따라간다 */
+  depth?: number;
 };
 /** 작업의 상태. `capped`: 쪽 상한에 닿아 멈췄다(받은 쪽은 쓸 수 있다) */
 export type JobStatus = "running" | "completed" | "capped" | "failed";
@@ -130,7 +132,10 @@ export function createCloudflareCrawler(o: { accountId: string; apiToken: string
   return {
     async start(request, signal) {
       // HTML로 받아 앱이 글과 제목을 뽑는다. 캐시는 쓰지 않는다(다시 읽기가 옛 글을 받지 않게). 같은 호스트만(하위 도메인과 바깥 링크는 따라가지 않는다)
-      const body = { url: request.url, limit: request.limit, render: request.render, formats: ["html"], source: request.limit > 1 ? "all" : "links", maxAge: 0 };
+      const body = {
+        url: request.url, limit: request.limit, render: request.render, formats: ["html"],
+        ...(request.depth ? { depth: request.depth, source: "links" } : { source: request.limit > 1 ? "all" : "links" }), maxAge: 0,
+      };
       const jobId = await call("", { method: "POST", body: JSON.stringify(body) }, signal);
       if (typeof jobId !== "string" || !JOB_ID.test(jobId)) throw new CrawlerError("unavailable", "bad_response");
       return { jobId };

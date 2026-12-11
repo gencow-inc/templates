@@ -38,6 +38,8 @@ export type RunKind = "discover" | "resync" | "refetch";
 /** `sources.config`(웹). 위의 여섯은 사람이 고른 값이고 나머지는 수집의 상태다 */
 export type WebConfig = {
   mode: "page" | "crawl"; url: string; include: string[]; exclude: string[]; includeQuery: boolean; render: "auto" | "always";
+  /** 링크를 따라갈 깊이의 상한(시작 쪽에서 몇 번까지). 없으면 쪽 상한까지 */
+  depth?: number | null;
   /** 사람이 쪽을 한 번이라도 골랐다 */
   reviewed?: boolean;
   /** 발견한 결과가 고르기를 기다린다 */
@@ -626,7 +628,7 @@ async function submit(R: Run, crawler: CrawlerClient): Promise<{ ended?: Ended; 
       cur.inflight.push(e);
     }
     try {
-      const r = await crawler.start({ url: e.u, limit: e.site ? maxPages() : 1, render: e.render === "always" }, env.signal);
+      const r = await crawler.start({ url: e.u, limit: e.site ? maxPages() : 1, render: e.render === "always", ...(e.site && R.cfg.depth ? { depth: R.cfg.depth } : {}) }, env.signal);
       e.jobId = r.jobId; e.pollAt = env.now() + pollDelay();
       cur.svcFails = 0;
     } catch (err) {

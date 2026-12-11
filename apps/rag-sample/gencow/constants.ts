@@ -148,6 +148,8 @@ export const CLEANUP_BUDGET_MS = 20_000;
 // ── 웹 자료 ──────────────────────────────────────
 /** 사이트 작업 하나가 읽는 쪽 수의 상한(Cloudflare `limit`). 포함·제외 규칙에 걸리는 쪽도 센다 */
 export const WEB_MAX_PAGES = 200;
+/** 링크를 따라갈 깊이의 상한. 시작 쪽에서 링크를 몇 번까지 따라가는가(비우면 쪽 상한까지) */
+export const WEB_DEPTH_MAX = 5;
 export const WEB_MIN_TEXT = 200;
 /** 웹 자료 하나가 Cloudflare에 동시에 걸어 두는 한 쪽 작업 수(임시값). 사이트 작업도 한 자리를 쓴다 */
 export const WEB_INFLIGHT = 3;

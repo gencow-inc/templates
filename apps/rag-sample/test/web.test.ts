@@ -213,7 +213,7 @@ test("발견은 글·상태·링크를 저장하고 임베딩하지 않는다. �
   assert.equal(v.selectedChars, v.items.reduce((n: number, x: any) => n + x.charCount, 0));
   assert.deepEqual([v.limits, v.pageSize, v.total, v.confirm, v.progress.discovering, v.progress.read, v.progress.found, v.progress.capped, v.progress.error], [{ chars: MAX_AGENT_CHARS, used: 0 }, 200, 4, null, false, 5, 5, false, null]);
   assert.ok(v.lastSyncedAt);
-  assert.deepEqual(v.config, { mode: "crawl", url: ROOT, include: [], exclude: [], includeQuery: false, render: "auto" });
+  assert.deepEqual(v.config, { mode: "crawl", url: ROOT, include: [], exclude: [], includeQuery: false, render: "auto", depth: null });
   const failed = await view(s, id, "failed");
   assert.deepEqual(failed.items.map((x: any) => [x.url, x.fetchState, x.selected, x.selectable]), [[U("login"), "login", false, false]]);
   assert.match(failed.items[0].stateText, /로그인/);
@@ -960,4 +960,16 @@ test("한글 경로 주소로 만든 웹 자료의 기본 이름은 풀어서 �
   s.svc.site.set(url, { html: htmlPage("산업안전보건법", longText("산업안전보건법")) });
   const id = await discover(s, { mode: "page", url });
   assert.equal((await sourceOf(s.e, id)).title, "site.example.com/help/산업안전보건법");
+});
+
+test("링크 따라갈 깊이를 정하면 작업에 깊이를 보내고 사이트맵은 보지 않는다", async () => {
+  const s = await setup();
+  putSite(s.svc);
+  s.svc.sent = [];
+  await discover(s, { depth: 1 });
+  assert.deepEqual([s.svc.sent[0].body.depth, s.svc.sent[0].body.source], [1, "links"]);
+  s.svc.sent = [];
+  await discover(s);
+  assert.deepEqual([s.svc.sent[0].body.depth, s.svc.sent[0].body.source], [undefined, "all"], "깊이를 정하지 않으면 보내지 않는다");
+  assert.equal(await s.e.fail(s.owner, "web_discover", { agentId: s.agentId, ...options({ depth: 6 }) }), "VALIDATION_FAILED", "상한을 넘는 깊이는 받지 않는다");
 });
