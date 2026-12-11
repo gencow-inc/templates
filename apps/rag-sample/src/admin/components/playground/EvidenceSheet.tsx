@@ -6,6 +6,7 @@ import { ErrorNote, LinkButton, Loading, SMALL } from "../ui";
 import { AnswerStateBadge } from "../AnswerStateBadge";
 import { useRead } from "../../lib/hooks";
 import { agentPath } from "../../routes";
+import { readableUrl } from "@/lib/readable-url";
 
 type Evidence = {
   state: string | null; noCitation: boolean; retrieved: number | null;
@@ -34,7 +35,7 @@ function Body({ agentId, messageId, conversationId }: { agentId: number; message
                   <Badge variant={i.cited ? "success" : "muted"}>{i.cited ? "답에 씀" : "쓰지 않음"}</Badge>
                 </div>
                 {i.section && <div className={`${SMALL} mt-0.5 break-words`}>{i.section}</div>}
-                {i.url && <a href={i.url} target="_blank" rel="noopener noreferrer" className="text-xs break-all text-primary underline underline-offset-2">{i.url}</a>}
+                {i.url && <a href={i.url} target="_blank" rel="noopener noreferrer" className="text-xs break-all text-primary underline underline-offset-2">{readableUrl(i.url)}</a>}
                 <div className="mt-2 text-xs break-words">{i.text ? <EvidenceText text={i.text} /> : <span className="text-muted-foreground">자료가 바뀌어 제목만 남았습니다.</span>}</div>
               </li>
             ))}

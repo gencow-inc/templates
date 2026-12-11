@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import type { ChatTransport } from "../shared/chat-controller";
 import type { PublicEvidence } from "../shared/protocol";
 import { TransportError } from "../shared/sse";
+import { readableUrl } from "@/lib/readable-url";
 
 /** 마크다운 라이브러리는 근거를 처음 열 때 받는다(채팅 첫 화면을 무겁게 하지 않는다) */
 const EvidenceText = lazy(() => import("@/lib/evidence-text").then((m) => ({ default: m.EvidenceText })));
@@ -36,7 +37,7 @@ function Body({ transport, picked }: { transport: ChatTransport; picked: Picked 
           <li key={i.no} ref={(el) => { if (el && i.no === picked.no) el.scrollIntoView({ block: "nearest" }); }} className={`min-w-0 rounded-lg border p-3 ${i.no === picked.no ? "border-primary" : ""}`}>
             <div className="flex flex-wrap items-center gap-1.5"><span className="text-xs font-semibold tabular-nums">[{i.no}]</span><span className="min-w-0 font-medium break-words">{i.title}</span></div>
             {i.section && <div className="mt-0.5 text-xs break-words text-muted-foreground">{i.section}</div>}
-            {i.url && <a href={i.url} target="_blank" rel="noopener noreferrer" className="text-xs break-all text-primary underline underline-offset-2">{i.url}</a>}
+            {i.url && <a href={i.url} target="_blank" rel="noopener noreferrer" className="text-xs break-all text-primary underline underline-offset-2">{readableUrl(i.url)}</a>}
             <div className="mt-2 text-sm break-words">{i.text ? <Suspense fallback={<span className="text-muted-foreground">…</span>}><EvidenceText text={i.text} /></Suspense> : <span className="text-muted-foreground">자료가 바뀌어 제목만 남았습니다.</span>}</div>
             {i.file && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={saving !== null} onClick={() => void download(i.no)}><Download aria-hidden="true" />{saving === i.no ? "받는 중…" : "원본 파일 받기"}</Button>}
           </li>
