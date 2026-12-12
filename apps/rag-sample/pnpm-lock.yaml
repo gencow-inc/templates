@@ -27,8 +27,8 @@ importers:
         specifier: 0.2.10
         version: 0.2.10(better-auth@1.7.11(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       '@gencow/core':
-        specifier: 0.2.1
-        version: 0.2.1(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(hono@4.13.17)
+        specifier: 0.2.2
+        version: 0.2.2(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(hono@4.13.17)
       '@gencow/react':
         specifier: 0.2.10
         version: 0.2.10(better-auth@1.7.11(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
@@ -60,8 +60,8 @@ importers:
         specifier: ^0.8.2
         version: 0.8.3
       gencow:
-        specifier: 0.2.3
-        version: 0.2.3(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.2)(@opentelemetry/api@1.10.0)(better-call@1.4.2(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.2.4
+        version: 0.2.4(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.2)(@opentelemetry/api@1.10.0)(better-call@1.4.2(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       hono:
         specifier: 4.13.17
         version: 4.13.17
@@ -746,8 +746,8 @@ packages:
     peerDependencies:
       better-auth: ^1.7.11
 
-  '@gencow/core@0.2.1':
-    resolution: {integrity: sha512-2uFdrmDoBgzTevUfNMGG7FOqSEKHp5fYjTcree4AI40sptZ9HaEeJPTaHomHRUAovQWt74iHM4V50f1ff7CKFQ==}
+  '@gencow/core@0.2.2':
+    resolution: {integrity: sha512-fyAdLZ1tdrODvncD2hOX0iHVFU+GdyKCR7kakWbUGybGX1PeYbzIc6rs5+jUgyw74sW1ahlYmZwFMpjkl3hh7w==}
     peerDependencies:
       drizzle-orm: ^1.0.0-rc.4 || ^1.0.0
       hono: ^4.12.0
@@ -1943,8 +1943,8 @@ packages:
   fuzzysort@3.1.0:
     resolution: {integrity: sha512-sR9BNCjBg6LNgwvxlBd0sBABvQitkLzoVY9MYYROQVX/FvfJ4Mai9LsGhDgd8qYdds0bY77VzYd5iuB+v5rwQQ==}
 
-  gencow@0.2.3:
-    resolution: {integrity: sha512-KFeLHm91jpG4HH+jKBLhvrAw4aOd0Og2zeeW1x4xaYleWL9R/sHp8Oxl9v7rOtXHONck1uyYb6jWZAZcyEqCYg==}
+  gencow@0.2.4:
+    resolution: {integrity: sha512-1dAyKJ/r7aBF1xz15TNwxQtYHTURy+ZXGa3rShWZJemY/c4aMJ2D/KoabF5wZ2hp2KwRrt8DR2nnTX736Ks+Sg==}
     hasBin: true
 
   gensync@1.0.0-beta.2:
@@ -3740,7 +3740,7 @@ snapshots:
     dependencies:
       better-auth: 1.7.11(@opentelemetry/api@1.10.0)(drizzle-kit@1.0.0-rc.5-ab785fc)(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@gencow/core@0.2.1(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(hono@4.13.17)':
+  '@gencow/core@0.2.2(drizzle-orm@1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7))(hono@4.13.17)':
     dependencies:
       '@standard-schema/spec': 1.1.0
       drizzle-orm: 1.0.0-rc.5(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(postgres@3.4.9)(zod@4.6.7)
@@ -4697,7 +4697,7 @@ snapshots:
 
   fuzzysort@3.1.0: {}
 
-  gencow@0.2.3(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.2)(@opentelemetry/api@1.10.0)(better-call@1.4.2(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  gencow@0.2.4(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.2)(@opentelemetry/api@1.10.0)(better-call@1.4.2(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@better-auth/core': 1.7.11(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.2)(@opentelemetry/api@1.10.0)(better-call@1.4.2(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)
       '@electric-sql/pglite': 0.4.6

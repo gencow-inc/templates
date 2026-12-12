@@ -29,10 +29,13 @@ import type { VerifiedAgentId } from "./data/types";
 
 export const CONVERT_WORKFLOW = "rag.convert";
 /**
- * 변환을 시작할 표. 플랫폼은 **파일을 올린 사람이 시작한** 워크플로에만 그 파일을 읽게 한다. 예약 작업에는 사용자가 없으므로
- * 서버가 대신 시작하지 못한다. 액션이 문서에 표를 적어 돌려주고, 그 사람의 화면이 `rag.convert`를 부른다(src/admin/lib/upload.ts).
+ * 변환을 시작할 표. 서버가 올리기와 "다시 읽기" 액션에서 `rag.convert`를 예약 작업으로 시작한다. 예약 작업에는 올린 사람이 없으므로
+ * 변환은 앱의 `authorizeDocumentRead`(gencow/index.ts)가 승인한다. 표는 서버 안에서만 쓰고 화면에는 보내지 않는다.
  */
 export type ConvertTicket = { documentId: number; token: string };
+/** 변환 워크플로를 시작한다. 같은 표로 두 번 시작해도 한 번만 예약되고, 두 번 돌아도 먼저 끝난 것만 쓴다(runConvert의 표 확인) */
+export const startConvert = (scheduler: Scheduler, t: ConvertTicket) =>
+  scheduler.runAfter(0, CONVERT_WORKFLOW, { documentId: t.documentId, token: t.token }, { dedupeKey: `convert:${t.documentId}:${t.token}` });
 export const converting = (now: Date) => ({ status: "converting", convertToken: rand(18), convertStartedAt: now, attempts: 1, errorCode: null });
 const CONVERT_CORPUS = "rag-sample-convert";
 

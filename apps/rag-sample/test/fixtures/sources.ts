@@ -23,13 +23,9 @@ export async function setup() {
   return { e, owner, agentId, wf };
 }
 
-/** 화면이 하는 일: 액션이 돌려준 표로 변환 워크플로를 시작한다 */
-export const startConvert = (e: Env, ticket?: { documentId: number; token: string }) => { if (ticket) e.ctx.queue.push({ delay: 0, name: "rag.convert", args: ticket }); };
-
 export async function upload(e: Env, userId: string, agentId: number, name: string, body: string | Uint8Array, type = "") {
   const actor = await e.actor(userId);
   const r = await e.asUser(userId, (c) => uploadFileSource(c, actor, agentId, new File([body as BlobPart], name, { type })));
-  if ("convert" in r) startConvert(e, r.convert);
   return r;
 }
 export async function uploadFail(e: Env, userId: string, agentId: number, name: string, body: string | Uint8Array) {

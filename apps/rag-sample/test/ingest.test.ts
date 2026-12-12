@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { AGENT_CHAR_LIMIT_MAX, AGENT_CHAR_LIMIT_MIN, CONVERT_TIMEOUT_MS, JOB_BACKOFF_SEC, LEASE_MS, MAX_AGENT_CHARS, MAX_AGENT_SOURCES, MAX_DOC_ATTEMPTS, MAX_EXTRACT_CHARS, MAX_FILE_BYTES, MAX_JOB_FAILURES } from "../gencow/constants.ts";
 import { runJobTick, runConvertDocument, sweepIngestJobs } from "../gencow/lib/data/system.ts";
 import { fileUpload } from "../gencow/uploads.ts";
+import { uploadFileSource } from "../gencow/actions/sources.ts";
 import "../gencow/convert.ts";
 import { core, eq, fakeEmbed, httpError, type Env } from "./harness.ts";
 import { makeDocx, makePdf, makePptx, makeXlsx } from "./fixtures/files.ts";
-import { startConvert, chunksOf, docOf, jobsOf, searchable, setup, sourceOf, totalChunks, upload, uploadFail } from "./fixtures/sources.ts";
+import { chunksOf, docOf, jobsOf, searchable, setup, sourceOf, totalChunks, upload, uploadFail } from "./fixtures/sources.ts";
 
 const sections = (n: number, word = "항목") => Array.from({ length: n }, (_x, i) => `## ${word} ${i}\n\n${i}번째 ${word}의 설명이다.`).join("\n\n");
 const saveText = (e: Env, userId: string, agentId: number, title: string, body: string, sourceId?: number) =>
@@ -317,14 +318,15 @@ test("한도(만들 때): 글자 합이 상한 이상이거나 자료 수가 차
 
 const HWPX = new Uint8Array([0x50, 0x4b, 3, 4, 1, 2, 3]);
 
-test("HWPX: 올린 사람에게 변환의 표를 주고 octet-stream, shared로 변환해 색인한다. 표가 다르면 쓰지 않는다", async () => {
+test("HWPX: 서버가 변환을 시작하고(표는 화면에 주지 않는다) octet-stream, shared로 변환해 색인한다. 표가 다르면 쓰지 않는다", async () => {
   const { e, owner, agentId, wf } = await setup();
   const up = await upload(e, owner, agentId, "휴가규정.hwpx", HWPX), id = up.sourceId;
   let d = await docOf(e, id);
-  assert.deepEqual([d.status, up.status === "queued" && up.convert], ["converting", { documentId: d.id, token: d.convertToken }]);
-  // 작업 실행기는 변환을 시작하지 않는다(사용자가 없어 플랫폼이 거절한다). 화면이 시작한 것 하나뿐이다
+  assert.equal(d.status, "converting");
+  assert.equal("convert" in up, false, "변환의 표는 화면에 보내지 않는다");
+  // 변환은 올리기 액션이 한 번만 시작한다. 작업 실행기는 시작하지 않는다
   await runJobTick(e.ctx.anon, {});
-  assert.equal(e.ctx.queue.filter((j) => j.name === "rag.convert").length, 1);
+  assert.deepEqual(e.ctx.queue.filter((j) => j.name === "rag.convert").map((j) => j.args), [{ documentId: d.id, token: d.convertToken }]);
   assert.deepEqual(await runConvertDocument(e.ctx.anon, { documentId: d.id, token: "wrong" }, async () => ({ text: "침입 본문" })), { outcome: "stale", chunks: 0 });
   assert.equal(await totalChunks(e), 0);
   await e.drain();
@@ -371,7 +373,7 @@ test("HWPX: 10분 안에 돌아오지 않으면 실패이고, 늦게 온 결과�
   assert.equal((await jobsOf(e, id))[0].state, "done");
 });
 
-test("변환하지 못한 문서의 다시 읽기: 누른 사람의 이름으로 파일을 다시 저장하고 새 표를 준다. 이름 바꾸기는 변환을 시작하지 않는다", async () => {
+test("변환하지 못한 문서의 다시 읽기: 파일은 그대로 두고 새 표로 서버가 변환을 다시 시작한다. 이름 바꾸기는 변환을 시작하지 않는다", async () => {
   const { e, owner, agentId, wf } = await setup();
   const good = wf.convert;
   wf.convert = async () => { throw Object.assign(new Error("x"), { code: "DOCUMENT_STORAGE_SCOPE_FORBIDDEN" }); };
@@ -385,17 +387,46 @@ test("변환하지 못한 문서의 다시 읽기: 누른 사람의 이름으로
   wf.convert = good;
   const other = await e.member();
   await e.run(owner, "member_set_role", { userId: other, role: "admin" });
+  e.ctx.queue.length = 0;
   const r = await e.run(other, "source_retry", { agentId, sourceId: id });
   const d = await docOf(e, id);
-  assert.deepEqual(r.convert, { documentId: d.id, token: d.convertToken });
-  assert.notEqual(d.storageKey, before.storageKey);
-  assert.deepEqual([...e.ctx.storage.files.keys()], [d.storageKey], "옛 파일은 남기지 않는다");
+  assert.equal("convert" in r, false, "변환의 표는 화면에 보내지 않는다");
+  assert.notEqual(d.convertToken, before.convertToken, "새 표");
+  assert.equal(d.storageKey, before.storageKey, "파일은 다시 저장하지 않는다");
+  assert.deepEqual([...e.ctx.storage.files.keys()], [d.storageKey]);
+  assert.deepEqual(e.ctx.queue.filter((j) => j.name === "rag.convert").map((j) => j.args), [{ documentId: d.id, token: d.convertToken }]);
   assert.equal(await e.fail(other, "source_retry", { agentId, sourceId: id }), "SOURCE_BUSY");
-  startConvert(e, r.convert);
   await e.drain();
   assert.deepEqual([(await sourceOf(e, id)).status, wf.calls.at(-1)!.storageId], ["ready", d.storageKey]);
   // 읽은 글이 있으면 다시 변환하지 않는다
-  assert.equal((await e.run(owner, "source_retry", { agentId, sourceId: id })).convert, undefined);
+  e.ctx.queue.length = 0;
+  await e.run(owner, "source_retry", { agentId, sourceId: id });
+  assert.equal(e.ctx.queue.some((j) => j.name === "rag.convert"), false);
+});
+
+test("올리기 응답을 잃어 같은 올리기 번호로 다시 올리면 열려 있는 변환을 다시 시작하고, 두 번 돌아도 한 번만 쓴다", async () => {
+  const { e, owner, agentId, wf } = await setup();
+  const actor = await e.actor(owner);
+  const send = () => e.asUser(owner, (c) => uploadFileSource(c, actor, agentId, new File([HWPX], "재시도.hwpx"), "key-lost-reply-1"));
+  const first = await send();
+  const d = await docOf(e, first.sourceId);
+  // 같은 표로는 한 번만 예약된다
+  assert.equal((await send()).sourceId, first.sourceId);
+  assert.equal(e.ctx.queue.filter((j) => j.name === "rag.convert").length, 1);
+  // 시작 자체를 잃었다면 같은 번호의 올리기가 열려 있는 변환을 다시 시작한다
+  e.ctx.queue.length = 0;
+  e.ctx.seenKeys.clear();
+  const again = await send();
+  assert.deepEqual([again.sourceId, again.status === "queued" && again.reused], [first.sourceId, true]);
+  assert.deepEqual(e.ctx.queue.filter((j) => j.name === "rag.convert").map((j) => j.args), [{ documentId: d.id, token: d.convertToken }]);
+  await e.drain();
+  assert.equal(wf.calls.length, 1);
+});
+
+test("authorizeDocumentRead: 사용자가 없는 rag.convert만 승인한다", async () => {
+  const { authorizeDocumentRead } = await import("../gencow/index.ts");
+  const call = (actor: { userId: string } | null, name: string) => authorizeDocumentRead({ actor, workflow: { name } });
+  assert.deepEqual([call(null, "rag.convert"), call(null, "rag.other"), call({ userId: "u1" }, "rag.convert"), call({ userId: "u1" }, "x")], [true, false, false, false]);
 });
 
 test("변환하는 사이에 지운 자료에는 아무것도 쓰지 않는다", async () => {
