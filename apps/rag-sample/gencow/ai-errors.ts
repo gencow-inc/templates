@@ -53,3 +53,194 @@ export function wrapProxyError(err: unknown, state = getProviderState()): never 
 export function wrapGencowAIError(err: unknown): never {
   return wrapProxyError(err);
 }
+
+/** `true`/`false`, or `"unknown"` when the outcome of a sent request (credits, generated output) is not known. */
+export type GencowAIStateChanged = boolean | "unknown";
+
+export type GencowAIErrorInit = {
+  code: string;
+  message: string;
+  status?: number;
+  param?: string;
+  stage: string;
+  stateChanged: GencowAIStateChanged;
+  retryable: boolean;
+  nextAction: string;
+  requestId?: string;
+  cause?: unknown;
+};
+
+/**
+ * A failed AI request with its diagnosis: a stable `code`, the failed `stage`, whether credits or output changed
+ * (`stateChanged`), whether the same request may be sent again (`retryable`) and what to do next (`nextAction`).
+ * Stream failures (ai.stream, gencowStreamText) reject with it, and ai.withRetry() follows its `retryable`.
+ */
+export class GencowAIError extends Error {
+  readonly code: string;
+  readonly status?: number;
+  readonly param?: string;
+  readonly stage: string;
+  readonly stateChanged: GencowAIStateChanged;
+  readonly retryable: boolean;
+  readonly nextAction: string;
+  readonly requestId?: string;
+
+  constructor(init: GencowAIErrorInit) {
+    super(init.message, init.cause === undefined ? undefined : { cause: init.cause });
+    this.name = "GencowAIError";
+    this.code = init.code;
+    this.status = init.status;
+    this.param = init.param;
+    this.stage = init.stage;
+    this.stateChanged = init.stateChanged;
+    this.retryable = init.retryable;
+    this.nextAction = init.nextAction;
+    this.requestId = init.requestId;
+  }
+
+  static isInstance(value: unknown): value is GencowAIError {
+    return value instanceof GencowAIError || (value as { name?: unknown } | null)?.name === "GencowAIError";
+  }
+}
+
+type Json = Record<string, unknown>;
+
+const DEFAULT_NEXT_ACTION = "Review the error code and message, then retry only if retryable is true.";
+const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const TRANSIENT_NETWORK_CODES = new Set(["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EAI_AGAIN", "EPIPE"]);
+
+function record(value: unknown): Json | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : undefined;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function parseJson(value: unknown): Json | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  try {
+    return record(JSON.parse(value));
+  } catch {
+    return undefined;
+  }
+}
+
+function stateChangedValue(value: unknown): GencowAIStateChanged | undefined {
+  return typeof value === "boolean" || value === "unknown" ? value : undefined;
+}
+
+function headerValue(headers: unknown, name: string): string | undefined {
+  if (!headers) return undefined;
+  if (typeof (headers as Headers).get === "function") return (headers as Headers).get(name) ?? undefined;
+  return text(record(headers)?.[name]);
+}
+
+/** The innermost error of an AI SDK RetryError (`lastError`) or of a wrapping error (`cause`). */
+function unwrapRetry(err: unknown): unknown {
+  let current = err;
+  for (let depth = 0; depth < 4; depth += 1) {
+    const value = record(current);
+    if (!value || value.name !== "AI_RetryError" || value.lastError === undefined) break;
+    current = value.lastError;
+  }
+  return current;
+}
+
+/**
+ * Reads a Gateway error body. The diagnosis is either next to `error` (`diagnostic`, provider and admission errors)
+ * or inside `error` (validation errors and stream error events).
+ */
+function diagnosisFromBody(body: Json | undefined): { error?: Json; diagnostic?: Json } {
+  const error = record(body?.error);
+  return { error, diagnostic: record(body?.diagnostic) ?? error };
+}
+
+/**
+ * Turns any AI failure (AI SDK APICallError or RetryError, a Gateway error body, a stream error event, a network
+ * error) into a GencowAIError, keeping the Gateway's diagnosis when it sent one.
+ */
+export function toGencowAIError(err: unknown, fallback: { stage?: string } = {}): GencowAIError {
+  if (GencowAIError.isInstance(err)) return err;
+  const source = unwrapRetry(err);
+  const value = record(source) ?? {};
+  const body = parseJson(value.responseBody) ?? record(value.data) ?? (record(value.error) ? value : undefined);
+  const parsed = diagnosisFromBody(body);
+  const error = parsed.error;
+  // A stream error event arrives as the bare `error` object, with its diagnosis inline.
+  const diagnostic = parsed.diagnostic ?? value;
+  const status = typeof value.statusCode === "number" ? value.statusCode : typeof value.status === "number" ? value.status : undefined;
+  const networkCode = text(value.code) ?? text(record(value.cause)?.code);
+  const network = status === undefined && !error && networkCode !== undefined && TRANSIENT_NETWORK_CODES.has(networkCode);
+  const code =
+    text(error?.code) ??
+    (network ? "AI_NETWORK_ERROR" : undefined) ??
+    text(value.code) ??
+    (status !== undefined ? `HTTP_${status}` : "AI_REQUEST_FAILED");
+  const message =
+    text(error?.message) ?? text(value.message) ?? (source instanceof Error ? source.message : String(source));
+  const retryable =
+    (typeof value.retryable === "boolean" ? value.retryable : undefined) ??
+    (typeof diagnostic.retryable === "boolean" ? diagnostic.retryable : undefined) ??
+    (typeof value.isRetryable === "boolean" ? value.isRetryable : undefined) ??
+    (status !== undefined ? TRANSIENT_STATUSES.has(status) : network);
+  const stateChanged =
+    stateChangedValue(value.stateChanged) ??
+    stateChangedValue(diagnostic.state_changed) ??
+    (status !== undefined && status < 500 ? false : "unknown");
+  const requestId =
+    text(value.requestId) ??
+    text(diagnostic.request_id) ??
+    headerValue(value.responseHeaders, "x-request-id") ??
+    headerValue(value.headers, "x-request-id");
+  const param = text(error?.param) ?? text(value.param);
+  return new GencowAIError({
+    code,
+    message,
+    ...(status !== undefined ? { status } : {}),
+    ...(param ? { param } : {}),
+    stage: text(value.stage) ?? text(diagnostic.stage) ?? fallback.stage ?? (network ? "transport" : "request"),
+    stateChanged,
+    retryable,
+    nextAction:
+      text(value.nextAction) ??
+      text(diagnostic.next_action) ??
+      (network
+        ? "The connection failed; check your usage before retrying, because the request may have been processed."
+        : DEFAULT_NEXT_ACTION),
+    ...(requestId ? { requestId } : {}),
+    cause: err,
+  });
+}
+
+/** A GencowAIError for a non-2xx Gateway response that the template reads itself (rerank, speech). */
+export async function gencowAIErrorFromResponse(response: Response, label: string): Promise<GencowAIError> {
+  const body = record(await response.json().catch(() => undefined));
+  return toGencowAIError({
+    status: response.status,
+    message: text(record(body?.error)?.message) ?? `${label} failed with HTTP ${response.status}`,
+    ...(body ? { data: body } : {}),
+    headers: response.headers,
+  });
+}
+
+/**
+ * A request failed before any response arrived. It may still have reached the Gateway and been charged, so the
+ * same request is not sent again automatically.
+ */
+export function gencowAINetworkError(cause: unknown, label: string): GencowAIError {
+  return new GencowAIError({
+    code: "AI_NETWORK_ERROR",
+    message: `${label} failed before a response arrived: ${cause instanceof Error ? cause.message : String(cause)}`,
+    stage: "transport",
+    stateChanged: "unknown",
+    retryable: false,
+    nextAction: "The request may still have been processed and charged. Check your credit balance before retrying.",
+    cause,
+  });
+}
+
+/** Whether ai.withRetry() may send the same request again: the error's own diagnosis decides. */
+export function isRetryableAIError(err: unknown): boolean {
+  return toGencowAIError(err).retryable;
+}

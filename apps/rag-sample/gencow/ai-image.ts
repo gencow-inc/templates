@@ -2,7 +2,8 @@
 
 import { generateImage as aiGenerateImage, type GenerateImageResult } from "ai";
 import type { ImageModelV3 } from "@ai-sdk/provider";
-import { consumeGencowImageCredits, ensureGencowAI } from "./ai-provider";
+import type { FetchFunction } from "@ai-sdk/provider-utils";
+import { consumeGencowImageCredits, ensureGencowAI, getProviderState, type GencowAIProvider } from "./ai-provider";
 import { wrapGencowAIError } from "./ai-errors";
 
 type ImageModelTransport = {
@@ -15,6 +16,8 @@ type ImageModelGenerateResult = Awaited<ReturnType<ImageModelV3["doGenerate"]>>;
 type GencowImageDeps = {
   ensureReady: () => Promise<ImageModelTransport>;
   consumeCredits: () => Promise<number>;
+  /** Provider state for requests that carry reference images (they bypass the AI SDK transport). */
+  referenceTransport: () => ImageReferenceTransport;
 };
 
 export type AiImageSize = "auto" | `${number}x${number}`;
@@ -32,6 +35,11 @@ export interface AiImageGenerateOptions {
   outputCompression?: number;
   background?: AiImageBackground;
   moderation?: AiImageModeration;
+  /**
+   * Up to 5 images (20 MB in total) that the new image should stay consistent with: base64 data URLs, a previous
+   * result ({ base64, mimeType }), or { bytes, mimeType }. Web URLs are rejected. Needs the deployed AI proxy.
+   */
+  referenceImages?: AiReferenceImage[];
 }
 
 export interface AiGeneratedImage {
@@ -61,7 +69,7 @@ function mimeTypeForFormat(format: AiImageFormat): string {
   return "image/png";
 }
 
-function assertValidImageOptions(options: AiImageGenerateOptions): void {
+export function assertValidImageOptions(options: AiImageGenerateOptions): void {
   if (!options.prompt || typeof options.prompt !== "string" || options.prompt.trim().length === 0) {
     throw new Error("ai.image.generate() requires a non-empty prompt");
   }
@@ -76,9 +84,10 @@ function assertValidImageOptions(options: AiImageGenerateOptions): void {
   if (options.moderation !== undefined && options.moderation !== "auto") {
     throw new Error("moderation must be auto");
   }
+  if (options.referenceImages !== undefined) assertValidReferenceImages(options.referenceImages);
 }
 
-function sanitizeImageErrorMessage(value: string): string {
+export function sanitizeImageErrorMessage(value: string): string {
   const redacted = value.replace(BASE64_RE, "[redacted_image_data]").trim();
   if (!redacted) return "AI image request failed";
   if (redacted.length > IMAGE_ERROR_DETAIL_MAX_LENGTH) {
@@ -143,12 +152,27 @@ function mapGenerateImageResult(
   };
 }
 
+function mapCallFilesToReferenceImages(callOptions: ImageModelCallOptions): AiReferenceImage[] {
+  if (callOptions.mask) {
+    throw new Error(
+      "Gencow image generation does not support a mask (inpainting). Pass the reference images without a mask.",
+    );
+  }
+  return (callOptions.files ?? []).map((file) => {
+    if (file.type === "url") return file.url;
+    if (typeof file.data === "string") return { base64: file.data, mimeType: file.mediaType };
+    return { bytes: file.data, mimeType: file.mediaType };
+  });
+}
+
 function mapCallOptionsToFacadeOptions(
   modelId: string,
   callOptions: ImageModelCallOptions,
 ): AiImageGenerateOptions {
   const openai = callOptions.providerOptions?.openai as Record<string, unknown> | undefined;
+  const referenceImages = mapCallFilesToReferenceImages(callOptions);
   return {
+    ...(referenceImages.length > 0 ? { referenceImages } : {}),
     prompt: callOptions.prompt ?? "",
     model: modelId,
     ...(callOptions.size ? { size: callOptions.size as AiImageSize } : {}),
@@ -186,15 +210,22 @@ async function runImageGeneration(
   ctx: {
     getModel: () => Promise<ImageModelV3>;
     consumeCredits: () => Promise<number>;
+    referenceTransport: () => ImageReferenceTransport;
   },
 ): Promise<AiImageGenerateResult> {
   const format = options.format ?? "png";
 
   try {
+    if (options.referenceImages && options.referenceImages.length > 0) {
+      // The AI SDK transport would turn references into a multipart /images/edits call, which the Gateway does not
+      // expose; the Gateway takes JSON `images` on /images/generations instead.
+      return await generateImageWithReferences(ctx.referenceTransport(), { ...options, model: modelId });
+    }
     const result = await aiGenerateImage({
       model: await ctx.getModel(),
       ...mapToGenerateImageOptions({ ...options, model: modelId }),
     });
+    // `getModel` must return the transport model: the charge of its request waits in the provider's queue.
     const creditsCharged = await ctx.consumeCredits();
     return mapGenerateImageResult(result, format, modelId, creditsCharged);
   } catch (err: unknown) {
@@ -221,23 +252,303 @@ export function createGencowImageModel(
           return transport.imageModel(modelId);
         },
         consumeCredits: deps.consumeCredits,
+        referenceTransport: deps.referenceTransport,
       });
       return mapFacadeResultToDoGenerate(result);
     },
   };
 }
 
-async function generate(options: AiImageGenerateOptions): Promise<AiImageGenerateResult> {
-  assertValidImageOptions(options);
-  const model = options.model ?? "gpt-image-2";
-  const gencow = await ensureGencowAI();
+// Reference images for image generation (spec-gateway-image-generation-image-input-20261118.md).
+// The Gateway accepts base64 data URLs only; it never fetches a web URL. The limits below mirror the Gateway's, so a
+// request that cannot succeed is rejected here before anything is sent or charged. The Gateway still validates the
+// real image bytes.
 
-  return runImageGeneration(model, options, {
-    getModel: async () => gencow.imageModel(model),
-    consumeCredits: () => consumeGencowImageCredits(gencow),
+/** A base64 data URL, a previous result ({ base64, mimeType }), or raw bytes with their media type. */
+export type AiReferenceImage =
+  | string
+  | { base64: string; mimeType: string }
+  | { bytes: Uint8Array | ArrayBuffer; mimeType: string };
+
+export const MAX_REFERENCE_IMAGES = 5;
+export const MAX_REFERENCE_IMAGE_TOTAL_BYTES = 20 * 1024 * 1024;
+const SUPPORTED_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const SUPPORTED_LIST = "png, jpeg, or webp";
+const DATA_URL_RE = /^data:([^;,]+);base64,(.*)$/is;
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const IMAGE_DATA_RE = /(?:data:image\/[a-z0-9.+-]+;base64,)?[A-Za-z0-9+/]{80,}={0,2}/g;
+
+type PreparedReference = { bytes: number; toDataUrl: () => string };
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+function base64ByteLength(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
+}
+
+function encodeBytes(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function checkMediaType(value: string): string {
+  const mediaType = value.trim().toLowerCase();
+  if (!SUPPORTED_MEDIA_TYPES.includes(mediaType)) {
+    fail(`Reference image type ${mediaType || "(missing)"} is not supported; use ${SUPPORTED_LIST}.`);
+  }
+  return mediaType;
+}
+
+function prepareDataUrl(value: string): PreparedReference {
+  const trimmed = value.trim();
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^data:/i.test(trimmed)) {
+    fail(
+      "Reference images cannot be web URLs; the server does not download images. Pass a base64 data URL (data:image/png;base64,...).",
+    );
+  }
+  const match = DATA_URL_RE.exec(trimmed);
+  if (!match) fail("A reference image must be a base64 data URL (data:image/png;base64,...).");
+  const mediaType = checkMediaType(match![1]!);
+  const base64 = match![2]!.replace(/\s+/g, "");
+  if (!base64 || base64.length % 4 === 1 || !BASE64_BODY_RE.test(base64)) {
+    fail("A reference image is not valid base64.");
+  }
+  return { bytes: base64ByteLength(base64), toDataUrl: () => `data:${mediaType};base64,${base64}` };
+}
+
+function prepareOne(item: AiReferenceImage): PreparedReference {
+  if (typeof item === "string") return prepareDataUrl(item);
+  if (item === null || typeof item !== "object") {
+    fail("A reference image must be a base64 data URL, { base64, mimeType }, or { bytes, mimeType }.");
+  }
+  const candidate = item as { base64?: unknown; bytes?: unknown; mimeType?: unknown };
+  const mediaType = checkMediaType(typeof candidate.mimeType === "string" ? candidate.mimeType : "");
+  if (typeof candidate.base64 === "string") {
+    return prepareDataUrl(
+      candidate.base64.trim().startsWith("data:") ? candidate.base64 : `data:${mediaType};base64,${candidate.base64}`,
+    );
+  }
+  if (candidate.bytes instanceof Uint8Array || candidate.bytes instanceof ArrayBuffer) {
+    const bytes = candidate.bytes instanceof Uint8Array ? candidate.bytes : new Uint8Array(candidate.bytes);
+    if (bytes.byteLength === 0) fail("A reference image must not be empty.");
+    return { bytes: bytes.byteLength, toDataUrl: () => `data:${mediaType};base64,${encodeBytes(bytes)}` };
+  }
+  return fail("A reference image must be a base64 data URL, { base64, mimeType }, or { bytes, mimeType }.");
+}
+
+function prepareReferenceImages(references: unknown): PreparedReference[] {
+  if (!Array.isArray(references)) fail("referenceImages must be an array.");
+  const list = references as AiReferenceImage[];
+  if (list.length > MAX_REFERENCE_IMAGES) {
+    fail(`referenceImages accepts at most ${MAX_REFERENCE_IMAGES} images per request.`);
+  }
+  let total = 0;
+  return list.map((item) => {
+    const prepared = prepareOne(item);
+    total += prepared.bytes;
+    if (total > MAX_REFERENCE_IMAGE_TOTAL_BYTES) {
+      fail("referenceImages exceed 20 MB in total; resize or compress the images.");
+    }
+    return prepared;
   });
 }
 
-export const image = {
-  generate,
+/** Throws a plain Error naming the problem; nothing is encoded or sent. */
+export function assertValidReferenceImages(references: unknown): void {
+  prepareReferenceImages(references);
+}
+
+/** The Gateway's `images` field: one `{ image_url: <data URL> }` per reference. */
+export function referenceImagesToRequest(references: readonly AiReferenceImage[]): Array<{ image_url: string }> {
+  return prepareReferenceImages(references).map((item) => ({ image_url: item.toDataUrl() }));
+}
+
+/** One request body for /images/generations and /images/jobs, so the two paths cannot drift. */
+export function buildImageRequestBody(options: AiImageGenerateOptions): Record<string, unknown> {
+  const references = options.referenceImages ?? [];
+  return {
+    model: options.model ?? "gpt-image-2",
+    prompt: options.prompt.normalize("NFC").trim(),
+    n: 1,
+    quality: options.quality ?? "auto",
+    output_format: options.format ?? "png",
+    ...(options.size && options.size !== "auto" ? { size: options.size } : {}),
+    ...(options.outputCompression !== undefined ? { output_compression: options.outputCompression } : {}),
+    ...(options.background ? { background: options.background } : {}),
+    ...(options.moderation ? { moderation: options.moderation } : {}),
+    ...(references.length > 0 ? { images: referenceImagesToRequest(references) } : {}),
+  };
+}
+
+export type GencowAIImageErrorInit = {
+  code: string;
+  message: string;
+  status?: number;
+  param?: string;
+  stage: string;
+  stateChanged: boolean;
+  retryable: boolean;
+  nextAction: string;
+  requestId?: string;
 };
+
+/** Failure of a synchronous image request that carried reference images. */
+export class GencowAIImageError extends Error {
+  readonly code: string;
+  readonly status?: number;
+  readonly param?: string;
+  readonly stage: string;
+  readonly stateChanged: boolean;
+  readonly retryable: boolean;
+  readonly nextAction: string;
+  readonly requestId?: string;
+
+  constructor(init: GencowAIImageErrorInit) {
+    super(redact(init.message));
+    this.name = "GencowAIImageError";
+    this.code = init.code;
+    this.status = init.status;
+    this.param = init.param;
+    this.stage = init.stage;
+    this.stateChanged = init.stateChanged;
+    this.retryable = init.retryable;
+    this.nextAction = init.nextAction;
+    this.requestId = init.requestId;
+  }
+}
+
+function redact(value: string): string {
+  const cleaned = value.replace(IMAGE_DATA_RE, "[redacted_image_data]").trim();
+  return cleaned ? (cleaned.length > 300 ? `${cleaned.slice(0, 300)}...` : cleaned) : "AI image request failed";
+}
+
+/** What a synchronous request needs from the provider state. */
+export type ImageReferenceTransport = {
+  proxyUrl: string | undefined;
+  apiKey: string | undefined;
+  headers: Record<string, string> | undefined;
+  fetch: FetchFunction;
+};
+
+type Json = Record<string, any>;
+
+async function errorFromResponse(response: Response): Promise<GencowAIImageError> {
+  const body = ((await response.json().catch(() => ({}))) ?? {}) as Json;
+  const err = (body.error ?? {}) as Json;
+  const diagnostic = (body.diagnostic ?? {}) as Json;
+  const transient = response.status === 429 || response.status === 503;
+  return new GencowAIImageError({
+    code: typeof err.code === "string" ? err.code : `HTTP_${response.status}`,
+    message: typeof err.message === "string" ? err.message : `Image request failed with HTTP ${response.status}`,
+    status: response.status,
+    ...(typeof err.param === "string" ? { param: err.param } : {}),
+    stage: typeof diagnostic.stage === "string" ? diagnostic.stage : "request",
+    stateChanged: diagnostic.state_changed === true,
+    retryable: typeof diagnostic.retryable === "boolean" ? diagnostic.retryable : transient,
+    nextAction:
+      typeof diagnostic.next_action === "string" && diagnostic.next_action
+        ? diagnostic.next_action
+        : "Review the error code and message, then retry only if retryable is true.",
+    requestId:
+      typeof diagnostic.request_id === "string" ? diagnostic.request_id : (response.headers.get("x-request-id") ?? undefined),
+  });
+}
+
+/**
+ * Synchronous generation with reference images. The Gateway answers in the OpenAI image shape; the charge comes from
+ * `_gencow.creditsCharged`. Not retried here: a retry could be charged twice, so use ai.image.start() with an
+ * idempotencyKey when retry safety matters.
+ */
+export async function generateImageWithReferences(
+  transport: ImageReferenceTransport,
+  options: AiImageGenerateOptions,
+): Promise<AiImageGenerateResult> {
+  if (!transport.proxyUrl) {
+    throw new GencowAIImageError({
+      code: "AI_IMAGE_REFERENCE_PROXY_REQUIRED",
+      message: "Reference images need the Gencow AI proxy; local direct provider mode does not support them.",
+      stage: "configuration",
+      stateChanged: false,
+      retryable: false,
+      nextAction:
+        "Use reference images in a deployed app (or with GENCOW_AI_PROXY_URL set), or generate without referenceImages locally.",
+    });
+  }
+  const body = buildImageRequestBody(options);
+  let response: Response;
+  try {
+    response = await transport.fetch(`${transport.proxyUrl.replace(/\/+$/, "")}/images/generations`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(transport.headers ?? {}),
+        ...(transport.apiKey ? { authorization: `Bearer ${transport.apiKey}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (cause) {
+    throw new GencowAIImageError({
+      code: "AI_IMAGE_NETWORK_ERROR",
+      message: `Image request failed before a response arrived: ${cause instanceof Error ? cause.message : String(cause)}`,
+      stage: "transport",
+      stateChanged: true,
+      retryable: false,
+      nextAction:
+        "The image may still have been generated and charged. Check your credit balance before retrying, or use ai.image.start() with an idempotencyKey for retry-safe generation.",
+    });
+  }
+  if (!response.ok) throw await errorFromResponse(response);
+
+  const result = ((await response.json()) ?? {}) as Json;
+  const data = Array.isArray(result.data) ? (result.data as Json[]) : [];
+  const format = options.format ?? "png";
+  const fallbackType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";
+  const usage = result.usage as Json | undefined;
+  return {
+    images: data.map((item) => ({
+      base64: String(item.b64_json ?? ""),
+      mimeType: typeof item.mime_type === "string" ? item.mime_type : fallbackType,
+      ...(typeof item.revised_prompt === "string" && item.revised_prompt ? { revisedPrompt: item.revised_prompt } : {}),
+    })),
+    ...(usage
+      ? {
+          usage: {
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens,
+            totalTokens: usage.total_tokens,
+          },
+        }
+      : {}),
+    creditsCharged: typeof result._gencow?.creditsCharged === "number" ? result._gencow.creditsCharged : 0,
+    model: typeof result.model === "string" ? result.model : (options.model ?? "gpt-image-2"),
+  };
+}
+
+export function createImageClient(provider?: GencowAIProvider) {
+  async function generate(options: AiImageGenerateOptions): Promise<AiImageGenerateResult> {
+    assertValidImageOptions(options);
+    const model = options.model ?? "gpt-image-2";
+    // The proxy health check belongs to the AI SDK transport only; a reference-image request goes straight to the
+    // Gateway and must not wait for it.
+    return runImageGeneration(model, options, {
+      // The transport model, not `gencow.imageModel()`: that wrapper runs this same generation again and reads the
+      // charge itself, so this call would find no charge left and report 0 credits.
+      getModel: async () => {
+        const gencow = await ensureGencowAI(provider);
+        return getProviderState(gencow).transport.imageModel(model);
+      },
+      consumeCredits: () => consumeGencowImageCredits(provider),
+      referenceTransport: () => getProviderState(provider),
+    });
+  }
+  return { generate };
+}
+
+export const image = createImageClient();

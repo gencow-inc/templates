@@ -7,10 +7,13 @@ import type {
   ProviderV3,
   RerankingModelV3,
 } from "@ai-sdk/provider";
-import { NoSuchModelError } from "@ai-sdk/provider";
+import { APICallError, NoSuchModelError } from "@ai-sdk/provider";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createGencowImageModel } from "./ai-image";
+import { normalizeEmbeddingResponse } from "./ai-embedding-result";
+import { GencowAIError, gencowAIErrorFromResponse, gencowAINetworkError } from "./ai-errors";
+import { expandAiModelAlias, type AiModelCapability } from "./ai-model-catalog";
 
 // ── Gencow AI 자동 전환 ─────────────────────────────────
 // 로컬(gencow dev): OPENAI_API_KEY로 provider에 직접 호출
@@ -44,8 +47,24 @@ export type GencowProviderState = {
   transportPromise: Promise<OpenAITransport> | null;
   proxyCapabilities: {
     streaming: boolean;
+    /** The proxy serves POST /responses (older proxies do not report it: false). */
+    responses: boolean;
   } | null;
   pendingImageCredits: Array<Promise<number>>;
+  /**
+   * The deployed proxy's /models capabilities: a successful read is kept for MODEL_CATALOG_TTL_MS, a failure for
+   * MODEL_CATALOG_FAILURE_TTL_MS (so an outage costs one bounded read per window), and one read is shared by
+   * concurrent calls.
+   */
+  modelCatalog: { expiresAt: number; models: Map<string, GatewayModelInfo> | null } | null;
+  modelCatalogRead: Promise<Map<string, GatewayModelInfo> | null> | null;
+};
+
+export type GatewayModelInfo = {
+  effectiveModel: string;
+  protocols: AiModelCapability["protocols"];
+  imageInput: boolean;
+  maxOutputTokens: number | null;
 };
 
 function getRuntimeEnv(): RuntimeEnv {
@@ -95,10 +114,25 @@ function getFetchUrl(input: Parameters<FetchFunction>[0]): string {
   return input.url;
 }
 
+function isEmbeddingEndpoint(url: string): boolean {
+  try {
+    // Use a base for path inspection only. Custom fetch implementations can accept relative URLs.
+    return new URL(url, "https://gencow.invalid").pathname.endsWith("/embeddings");
+  } catch {
+    return false;
+  }
+}
+
 function createInstrumentedFetch(baseFetch: FetchFunction, state: GencowProviderState): FetchFunction {
   const instrumented = async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]) => {
     const response = await baseFetch(input, init);
     const url = getFetchUrl(input);
+    if (isEmbeddingEndpoint(url)) {
+      return normalizeEmbeddingResponse(response, init?.body, {
+        url,
+        checkRequestedDimensions: !state.proxyUrl,
+      });
+    }
     if (url.includes("/images/generations")) {
       state.pendingImageCredits.push(
         response
@@ -118,16 +152,55 @@ function createInstrumentedFetch(baseFetch: FetchFunction, state: GencowProvider
 
 const defaultFetch: FetchFunction = globalThis.fetch;
 
-const DIRECT_OPENAI_MODEL_ALIASES: Record<string, string> = {
-  "llm/economy": "gpt-6-luna",
-  "llm/balanced": "gpt-6-sol",
-  "llm/quality": "gpt-6-astra",
-  "llm/code": "gpt-6-luna",
-};
-
+/** Local direct mode expands Gencow aliases itself (from the model catalog snapshot); the proxy expands them in the cloud. */
 function resolveTransportModelId(state: GencowProviderState, modelId: string): string {
   if (state.proxyUrl) return modelId;
-  return DIRECT_OPENAI_MODEL_ALIASES[modelId] ?? modelId;
+  return expandAiModelAlias(modelId);
+}
+
+type GencowMetadata = Record<string, unknown>;
+
+function readHeader(headers: unknown, name: string): string | undefined {
+  const value = (headers as Record<string, unknown> | undefined)?.[name];
+  return typeof value === "string" && value ? value : undefined;
+}
+
+/**
+ * The proxy's account of a call (credits charged, effective model, warnings, request id), from its response headers
+ * and the `_gencow` object of the body or final stream chunk. The OpenAI provider drops unknown fields, so it is
+ * carried to the app as `providerMetadata.gencow`.
+ */
+export function gencowMetadata(headers: unknown, gencow: unknown): GencowMetadata | undefined {
+  const fromBody = gencow && typeof gencow === "object" ? (gencow as GencowMetadata) : {};
+  const effectiveModel = readHeader(headers, "x-gencow-effective-model");
+  const requestId = readHeader(headers, "x-gencow-request-id");
+  const merged: GencowMetadata = {
+    ...(effectiveModel ? { effectiveModel } : {}),
+    ...(requestId ? { requestId } : {}),
+    ...fromBody,
+  };
+  return Object.keys(merged).length > 0 ? JSON.parse(JSON.stringify(merged)) : undefined;
+}
+
+function withGencowMetadata<T extends { providerMetadata?: Record<string, unknown> }>(
+  value: T,
+  metadata: GencowMetadata | undefined,
+): T {
+  if (!metadata) return value;
+  return { ...value, providerMetadata: { ...(value.providerMetadata ?? {}), gencow: metadata } } as T;
+}
+
+/** Remembers the `_gencow` object of a stream's final chunk (the proxy sends it before `data: [DONE]`). */
+function rememberStreamGencow(line: string, remember: (gencow: GencowMetadata) => void): void {
+  if (!line.startsWith("data:") || !line.includes('"_gencow"')) return;
+  try {
+    const chunk = JSON.parse(line.slice(5).trim()) as { _gencow?: unknown; response?: { _gencow?: unknown } };
+    // Chat Completions: a final chunk with `_gencow`. Responses: the terminal event's `response._gencow`.
+    const gencow = chunk._gencow ?? chunk.response?._gencow;
+    if (gencow && typeof gencow === "object") remember(gencow as GencowMetadata);
+  } catch {
+    // not JSON: ignore
+  }
 }
 
 function createTransport(state: GencowProviderState): OpenAITransport {
@@ -153,22 +226,29 @@ async function runProxyHealthCheck(state: GencowProviderState): Promise<OpenAITr
     });
 
     if (res.status === 404 || res.status === 503) {
-      const error = new Error(`Proxy health returned ${res.status}`) as Error & {
-        status?: number;
-        statusCode?: number;
-      };
-      error.status = res.status;
-      error.statusCode = res.status;
-      throw error;
+      throw new GencowAIError({
+        code: "AI_PROXY_UNAVAILABLE",
+        message: `Proxy health returned ${res.status}`,
+        status: res.status,
+        stage: "proxy_health",
+        stateChanged: false,
+        retryable: res.status === 503,
+        nextAction:
+          res.status === 503
+            ? "The Gencow AI proxy is temporarily unavailable. Retry shortly; the next AI call checks the proxy again."
+            : "Check GENCOW_AI_PROXY_URL for this deployment, or reinstall the AI feature with `npx gencow add AI`.",
+      });
     }
 
     const body = (await res.json().catch(() => null)) as {
       capabilities?: {
         streaming?: unknown;
+        responses?: unknown;
       };
     } | null;
     state.proxyCapabilities = {
       streaming: body?.capabilities?.streaming === true,
+      responses: body?.capabilities?.responses === true,
     };
 
     console.log("✔ AI 프록시 연결 확인 — Gencow 크레딧으로 AI 호출됩니다.");
@@ -182,15 +262,34 @@ async function runProxyHealthCheck(state: GencowProviderState): Promise<OpenAITr
         "   클라우드에서는 Gencow 프록시를 통해서만 AI 호출이 허용됩니다.\n" +
         "   .env를 확인하거나 `npx gencow add AI`로 재설치하세요.\n",
     );
-    throw err;
+    if (GencowAIError.isInstance(err)) throw err;
+    throw new GencowAIError({
+      code: "AI_PROXY_UNAVAILABLE",
+      message: `The Gencow AI proxy did not answer its health check: ${err instanceof Error ? err.message : String(err)}`,
+      stage: "proxy_health",
+      stateChanged: false,
+      retryable: true,
+      nextAction: "Retry shortly; the next AI call checks the proxy again.",
+      cause: err,
+    });
   } finally {
     clearTimeout(timeout);
   }
 }
 
+/**
+ * Checks the proxy once and remembers a success. A failed check is not remembered: one transient failure must not
+ * block AI calls until the process restarts, so the next call checks again.
+ */
 function ensureTransport(state: GencowProviderState): Promise<OpenAITransport> {
   if (!state.proxyUrl) return Promise.resolve(state.transport);
-  state.transportPromise ??= runProxyHealthCheck(state);
+  if (!state.transportPromise) {
+    const check = runProxyHealthCheck(state);
+    state.transportPromise = check;
+    check.catch(() => {
+      if (state.transportPromise === check) state.transportPromise = null;
+    });
+  }
   return state.transportPromise;
 }
 
@@ -199,29 +298,227 @@ async function ensureStreamingTransport(state: GencowProviderState): Promise<Ope
   if (!state.proxyUrl) return transport;
   if (state.proxyCapabilities?.streaming) return transport;
 
-  const error = new Error(
-    "Streaming is disabled on this Gencow AI proxy. Enable platform AI streaming before using ai.stream().",
-  ) as Error & { status?: number; statusCode?: number };
-  error.status = 400;
-  error.statusCode = 400;
-  throw error;
+  // Same code the Gateway returns for a streaming request while streaming is off.
+  throw new GencowAIError({
+    code: "feature_disabled",
+    message: "Streaming is disabled on this Gencow AI proxy. Enable platform AI streaming before using ai.stream().",
+    status: 400,
+    stage: "configuration",
+    stateChanged: false,
+    retryable: false,
+    nextAction: "Use ai.chat() for a non-streaming answer; streaming is turned off on this Gencow AI proxy.",
+  });
 }
 
-function createLazyLanguageModel(state: GencowProviderState, modelId: string): LanguageModelV3 {
+type GatewayErrorObject = Record<string, unknown>;
+
+function gatewayErrorBody(value: unknown): { error?: GatewayErrorObject; diagnostic?: GatewayErrorObject } {
+  let body: unknown = value;
+  if (typeof value === "string") {
+    try {
+      body = JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  const record = body && typeof body === "object" ? (body as GatewayErrorObject) : undefined;
+  const error = record?.error && typeof record.error === "object" ? (record.error as GatewayErrorObject) : undefined;
+  const diagnostic =
+    record?.diagnostic && typeof record.diagnostic === "object" ? (record.diagnostic as GatewayErrorObject) : error;
+  return { error, diagnostic };
+}
+
+/**
+ * The AI SDK resends a failed call (3 attempts in all) when the error looks transient, judging only by the HTTP
+ * status or, for a stream error event, by its `code`/`type` text. When the Gateway diagnosed the failure, its
+ * `retryable` decides instead, so a request the Gateway marked final is not sent again. A stream error event also
+ * gets back the diagnosis fields that the OpenAI provider drops.
+ */
+function followGatewayDiagnosis(err: unknown, streamError?: GatewayErrorObject): unknown {
+  if (!APICallError.isInstance(err)) return err;
+  const body = streamError ? { error: streamError } : undefined;
+  const { diagnostic } = gatewayErrorBody(body ?? err.responseBody);
+  const retryable = diagnostic?.retryable;
+  if (typeof retryable !== "boolean" && !body) return err;
+  return new APICallError({
+    message: err.message,
+    url: err.url,
+    requestBodyValues: err.requestBodyValues,
+    statusCode: err.statusCode,
+    responseHeaders: err.responseHeaders,
+    responseBody: body ? JSON.stringify(body) : err.responseBody,
+    cause: err.cause,
+    data: body ?? err.data,
+    isRetryable: typeof retryable === "boolean" ? retryable : err.isRetryable,
+  });
+}
+
+/**
+ * Passes an SSE response through unchanged while remembering the first `error` object of its events. The OpenAI
+ * provider keeps only `message`, `type`, `param` and `code` of that object; the Gateway's diagnosis (stage,
+ * state_changed, retryable, next_action) is read here instead.
+ */
+function rememberStreamError(
+  response: Response,
+  remember: (error: GatewayErrorObject) => void,
+  rememberGencow: (gencow: GencowMetadata) => void = () => {},
+): Response {
+  if (!response.body || !(response.headers.get("content-type") ?? "").includes("text/event-stream")) return response;
+  const decoder = new TextDecoder();
+  let pending = "";
+  const readLines = (text: string) => {
+    pending += text;
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) {
+      rememberStreamGencow(line, rememberGencow);
+      if (!line.startsWith("data:") || !line.includes('"error"')) continue;
+      const failed = failedResponseError(line.slice(5).trim());
+      if (failed) {
+        remember(failed);
+        continue;
+      }
+      const { error } = gatewayErrorBody(line.slice(5).trim());
+      if (error) remember(error);
+    }
+  };
+  const body = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        readLines(decoder.decode(chunk, { stream: true }));
+        controller.enqueue(chunk);
+      },
+      flush() {
+        readLines(`${decoder.decode()}\n`);
+      },
+    }),
+  );
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+type StreamPart = { type: string; error?: unknown; providerMetadata?: Record<string, unknown> };
+
+/**
+ * A Responses `response.failed` terminal event, as the proxy sends it: the Gateway's code and message in
+ * `response.error` and its diagnosis (stage, state_changed, retryable, next_action) and request id in `response._gencow`.
+ */
+function failedResponseError(data: string): GatewayErrorObject | undefined {
+  try {
+    const event = JSON.parse(data) as { type?: unknown; response?: { error?: GatewayErrorObject; _gencow?: GatewayErrorObject } };
+    if (event.type !== "response.failed") return undefined;
+    const gencow = event.response?._gencow ?? {};
+    const diagnostic = (gencow.diagnostic ?? {}) as GatewayErrorObject;
+    return {
+      ...(event.response?.error ?? {}),
+      ...diagnostic,
+      ...(typeof gencow.requestId === "string" ? { request_id: gencow.requestId } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+type TextProtocol = "chat_completions" | "responses";
+
+/**
+ * Responses calls never use provider-stored state: `store: false` (the AI SDK default is true, which makes it send
+ * earlier output as stored `item_reference`s) and encrypted reasoning included so a tool loop continues inline.
+ * Applied last, so app providerOptions cannot change it.
+ */
+function statelessResponsesOptions<T extends { providerOptions?: Record<string, any> }>(options: T): T {
+  const openai = options.providerOptions?.openai ?? {};
+  const include = Array.isArray(openai.include) ? openai.include : [];
+  return {
+    ...options,
+    providerOptions: {
+      ...(options.providerOptions ?? {}),
+      openai: {
+        ...openai,
+        store: false,
+        include: [...new Set([...include, "reasoning.encrypted_content"])],
+        previousResponseId: undefined,
+        conversation: undefined,
+      },
+    },
+  };
+}
+
+function modelFor(transport: OpenAITransport, protocol: TextProtocol, id: string): LanguageModelV3 {
+  return (protocol === "responses" ? transport.responses(id) : transport.chat(id)) as LanguageModelV3;
+}
+
+function createLazyLanguageModel(
+  state: GencowProviderState,
+  modelId: string,
+  protocol: TextProtocol = "chat_completions",
+): LanguageModelV3 {
   const transportModelId = resolveTransportModelId(state, modelId);
-  const initial = state.transport.chat(transportModelId) as LanguageModelV3;
+  const initial = modelFor(state.transport, protocol, transportModelId);
+  const prepare = <T extends { providerOptions?: Record<string, any> }>(options: T): T =>
+    protocol === "responses" ? statelessResponsesOptions(options) : options;
   return new Proxy(initial, {
     get(target, prop, receiver) {
       if (prop === "doGenerate") {
         return async (options: Parameters<LanguageModelV3["doGenerate"]>[0]) => {
           const transport = await ensureTransport(state);
-          return (transport.chat(transportModelId) as LanguageModelV3).doGenerate(options);
+          try {
+            const result = await modelFor(transport, protocol, transportModelId).doGenerate(prepare(options));
+            const body = result.response?.body as { _gencow?: unknown } | undefined;
+            return withGencowMetadata(result, gencowMetadata(result.response?.headers, body?._gencow));
+          } catch (err: unknown) {
+            throw followGatewayDiagnosis(err);
+          }
         };
       }
       if (prop === "doStream") {
         return async (options: Parameters<LanguageModelV3["doStream"]>[0]) => {
-          const transport = await ensureStreamingTransport(state);
-          return (transport.chat(transportModelId) as LanguageModelV3).doStream(options);
+          await ensureStreamingTransport(state);
+          // One transport per call, so the remembered stream error belongs to this request only.
+          let streamError: GatewayErrorObject | undefined;
+          let streamGencow: GencowMetadata | undefined;
+          let errorDelivered = false;
+          const baseFetch = createInstrumentedFetch(state.fetch, state);
+          const transport = createOpenAI({
+            apiKey: state.apiKey || "sk-not-configured",
+            ...(state.proxyUrl ? { baseURL: state.proxyUrl } : {}),
+            ...(state.headers ? { headers: state.headers } : {}),
+            fetch: async (input, init) =>
+              rememberStreamError(
+                await baseFetch(input, init),
+                (error) => {
+                  streamError ??= error;
+                },
+                (gencow) => {
+                  streamGencow = gencow;
+                },
+              ),
+          });
+          let result: Awaited<ReturnType<LanguageModelV3["doStream"]>>;
+          try {
+            result = await modelFor(transport, protocol, transportModelId).doStream(prepare(options));
+          } catch (err: unknown) {
+            throw followGatewayDiagnosis(err, streamError);
+          }
+          const stream = (result.stream as ReadableStream<StreamPart>).pipeThrough(
+            new TransformStream<StreamPart, StreamPart>({
+              transform(part, controller) {
+                if (part.type === "error" && streamError && part.error && typeof part.error === "object") {
+                  errorDelivered = true;
+                  controller.enqueue({ ...part, error: { ...streamError, ...(part.error as GatewayErrorObject) } });
+                  return;
+                }
+                if (part.type === "error") errorDelivered = true;
+                if (part.type === "finish") {
+                  // A failed response ends with a finish part and no error part: deliver the Gateway's diagnosis first.
+                  if (streamError && !errorDelivered) controller.enqueue({ type: "error", error: { ...streamError } });
+                  controller.enqueue(withGencowMetadata(part, gencowMetadata(result.response?.headers, streamGencow)));
+                  return;
+                }
+                controller.enqueue(part);
+              },
+            }),
+          );
+          return { ...result, stream: stream as typeof result.stream };
         };
       }
       return Reflect.get(target, prop, receiver);
@@ -236,7 +533,11 @@ function createLazyEmbeddingModel(state: GencowProviderState, modelId: string): 
       if (prop === "doEmbed") {
         return async (options: Parameters<EmbeddingModelV3["doEmbed"]>[0]) => {
           const transport = await ensureTransport(state);
-          return (transport.embeddingModel(modelId) as EmbeddingModelV3).doEmbed(options);
+          try {
+            return await (transport.embeddingModel(modelId) as EmbeddingModelV3).doEmbed(options);
+          } catch (err: unknown) {
+            throw followGatewayDiagnosis(err);
+          }
         };
       }
       return Reflect.get(target, prop, receiver);
@@ -267,7 +568,7 @@ function rerankDocumentText(document: unknown): string {
 function rerankProviderOptions(options: Parameters<RerankingModelV3["doRerank"]>[0]) {
   const gencow = options.providerOptions?.gencow as
     | {
-        providerPreference?: "auto" | "azure_cohere" | "gpt_fallback";
+        providerPreference?: "auto" | "cohere" | "azure_cohere" | "gpt_fallback";
         truncation?: "auto" | "none";
       }
     | undefined;
@@ -298,7 +599,8 @@ function createGencowRerankingModel(state: GencowProviderState, modelId: string)
               text: rerankDocumentText(document),
             }));
       const { providerPreference, truncation } = rerankProviderOptions(options);
-      const response = await state.fetch(`${state.proxyUrl.replace(/\/+$/, "")}/rerank`, {
+      const response = await state
+        .fetch(`${state.proxyUrl.replace(/\/+$/, "")}/rerank`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -315,7 +617,12 @@ function createGencowRerankingModel(state: GencowProviderState, modelId: string)
           truncation,
         }),
         signal: options.abortSignal,
-      });
+      })
+        .catch((cause: unknown) => {
+          if (options.abortSignal?.aborted) throw cause;
+          throw gencowAINetworkError(cause, "Gencow rerankingModel()");
+        });
+      if (!response.ok) throw await gencowAIErrorFromResponse(response, "Gencow rerankingModel()");
       const body = (await response.json().catch(() => ({}))) as {
         model?: string;
         provider?: string;
@@ -325,17 +632,7 @@ function createGencowRerankingModel(state: GencowProviderState, modelId: string)
           fallbackUsed?: boolean;
           fallbackReason?: string;
         };
-        error?: { message?: string; code?: string };
       };
-
-      if (!response.ok) {
-        const error = new Error(
-          body.error?.message ?? `Gencow rerankingModel() failed with HTTP ${response.status}`,
-        ) as Error & { status?: number; code?: string };
-        error.status = response.status;
-        error.code = body.error?.code;
-        throw error;
-      }
 
       return {
         ranking: (body.results ?? []).map((result) => ({
@@ -381,6 +678,8 @@ export function createGencowAI(options?: GencowAIProviderSettings): GencowAIProv
     transportPromise: null,
     proxyCapabilities: null,
     pendingImageCredits: [],
+    modelCatalog: null,
+    modelCatalogRead: null,
   } satisfies GencowProviderState;
   state.transport = createTransport(state);
 
@@ -391,6 +690,7 @@ export function createGencowAI(options?: GencowAIProviderSettings): GencowAIProv
       return state.transport;
     },
     consumeCredits: () => consumeImageCreditsForState(state),
+    referenceTransport: () => state,
   };
   const provider = {
     specificationVersion: "v3" as const,
@@ -439,6 +739,17 @@ export async function consumeGencowImageCredits(
   provider: GencowAIProvider = defaultGencowAI,
 ): Promise<number> {
   return consumeImageCreditsForState(getProviderState(provider));
+}
+
+/** A language model for `modelId` on the Responses API, with stored state always off. */
+export function responsesLanguageModel(modelId: string, provider: GencowAIProvider = defaultGencowAI): LanguageModelV3 {
+  return createLazyLanguageModel(getProviderState(provider), modelId, "responses");
+}
+
+/** Whether this provider can use the Responses API: always in local direct mode; when the proxy reports it in a deployed app. */
+export function canUseResponses(provider: GencowAIProvider = defaultGencowAI): boolean {
+  const state = getProviderState(provider);
+  return !state.proxyUrl || state.proxyCapabilities?.responses === true;
 }
 
 export function readGencowEnv(name: string): string | undefined {

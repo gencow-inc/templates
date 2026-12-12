@@ -14,9 +14,24 @@ import {
 } from "ai";
 import type { LanguageModelV3 } from "@ai-sdk/provider";
 import type { FlexibleSchema, InferSchema } from "@ai-sdk/provider-utils";
-import { image } from "./ai-image";
-import { wrapProxyError } from "./ai-errors";
-import { ensureGencowAI, getProviderState } from "./ai-provider";
+import { image as imageSync } from "./ai-image";
+import { imageJobs } from "./ai-image-jobs";
+import { gencowAIErrorFromResponse, gencowAINetworkError, isRetryableAIError, wrapProxyError } from "./ai-errors";
+import { canUseResponses, ensureGencowAI, getProviderState, responsesLanguageModel } from "./ai-provider";
+import { resolveTextModelCapability, type TextModelCapability } from "./ai-protocol";
+import type { AiProtocol } from "./ai-model-catalog";
+import { prepareTextCall, type AiCommonOptions, type AiWarning } from "./ai-options";
+import {
+  buildTextResult,
+  chatGenerate,
+  streamWithFailures,
+  throwAsGencowAIError,
+  type AiStreamResult,
+  type AiTextResult,
+  type RawTextResult,
+} from "./ai-result";
+export type { AiCommonOptions, AiResponseFormat, AiWarning } from "./ai-options";
+export type { AiStreamResult, AiTextResult } from "./ai-result";
 import {
   createSynthesisJob,
   getSynthesisJob,
@@ -69,19 +84,10 @@ export type AiMessage = { role: "system" | "user" | "assistant"; content: AiMess
 type AiTools = ToolSet;
 export type AiTextModel = LanguageModel | LanguageModelV3 | string;
 type AiEmbeddingModel = Parameters<typeof aiEmbed>[0]["model"] | string;
-type AiStreamResult = ReturnType<typeof aiStreamText>;
 type AiGenerateTextRawResult = Awaited<ReturnType<typeof aiGenerateText>>;
 
-export type AiChatResult = {
-  text: string;
-  usage: {
-    promptTokens: number;
-    completionTokens: number;
-    totalTokens: number;
-  };
-  creditsCharged: number;
-  model: string;
-};
+/** `ai.chat()` result: the common AI result (earlier fields text, usage, creditsCharged, model keep name and type). */
+export type AiChatResult = AiTextResult;
 
 export type VisionExtractTextInput = {
   image: string | Uint8Array | ArrayBuffer;
@@ -91,17 +97,17 @@ export type VisionExtractTextInput = {
   output?: "plain" | "markdown" | "json";
   languageHint?: string[];
   prompt?: string;
+  /** @deprecated Use maxOutputTokens for an exact cap (see AiCommonOptions.maxTokens). Default 4000. */
   maxTokens?: number;
+  maxOutputTokens?: number;
+  reasoningEffort?: AiCommonOptions["reasoningEffort"];
+  abortSignal?: AbortSignal;
   detail?: AiImagePart["detail"];
 };
 
-export type VisionExtractTextResult = {
-  text: string;
+export type VisionExtractTextResult = AiTextResult & {
   markdown?: string;
   json?: unknown;
-  usage: AiChatResult["usage"];
-  creditsCharged: number;
-  model: string;
 };
 
 export type AiRerankDocument = {
@@ -115,9 +121,21 @@ export type AiRerankResult = {
   relevanceScore: number;
 };
 
+/**
+ * Hosted rerank models. The Rerank 4.0 names are older aliases: the gateway
+ * serves them with the Rerank 5 model of the same tier.
+ */
+export type AiRerankModel =
+  | "Cohere-rerank-v5.0-fast"
+  | "Cohere-rerank-v5.0-pro"
+  | "Cohere-rerank-v4.0-fast"
+  | "Cohere-rerank-v4.0-pro";
+
+const DEFAULT_RERANK_MODEL: AiRerankModel = "Cohere-rerank-v5.0-fast";
+
 export type AiRerankResponse = {
   model: string;
-  provider: "azure_cohere" | "openai" | string;
+  provider: "cohere" | string;
   results: AiRerankResult[];
   usage: {
     inputTokens: number;
@@ -136,6 +154,8 @@ type AiAgentResult = {
   toolCalls: unknown[];
   toolResults: unknown[];
   usage: LanguageModelUsage;
+  /** The common AI result (finishReason, detailed usage, credits, model, warnings, requestId). */
+  gencow: AiTextResult;
 };
 
 function toModelMessages(messages: AiMessage[]): ModelMessage[] {
@@ -159,10 +179,60 @@ function toModelMessages(messages: AiMessage[]): ModelMessage[] {
   });
 }
 
-async function resolveModel(model?: AiTextModel): Promise<LanguageModel> {
+type ResolvedTextModel = {
+  model: LanguageModel;
+  /** The id the app asked for. */
+  requested: string;
+  /** Null when the app passed an AI SDK model object: its capabilities are not known, so nothing is checked. */
+  capability: TextModelCapability | null;
+  mode: "cloud" | "local";
+};
+
+async function resolveTextModel(model?: AiTextModel): Promise<ResolvedTextModel> {
   const provider = await ensureGencowAI();
-  if (typeof model === "string") return provider.languageModel(model);
-  return model ?? provider.languageModel("llm/economy");
+  const mode = getProviderState(provider).proxyUrl ? "cloud" : "local";
+  if (typeof model === "string" || model === undefined) {
+    const id = model ?? "llm/economy";
+    return { model: provider.languageModel(id), requested: id, capability: await resolveTextModelCapability(id, provider), mode };
+  }
+  return { model, requested: (model as { modelId?: string }).modelId ?? "custom", capability: null, mode };
+}
+
+function hasImages(messages: AiMessage[] | undefined): boolean {
+  return (messages ?? []).some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image"));
+}
+
+function resultContext(resolved: ResolvedTextModel, warnings: AiWarning[], protocol: AiProtocol) {
+  return {
+    model: resolved.requested,
+    effectiveModel: resolved.capability?.id ?? resolved.requested,
+    warnings,
+    mode: resolved.mode,
+    protocol,
+  };
+}
+
+/** Prepares one text call: resolves the model, checks the options before any request, builds the AI SDK settings. */
+async function prepareText(
+  label: string,
+  model: AiTextModel | undefined,
+  options: AiCommonOptions,
+  extra: { messages?: AiMessage[]; allowLegacyMaxTokens?: boolean } = {},
+) {
+  const resolved = await resolveTextModel(model);
+  const call = prepareTextCall({
+    label,
+    options,
+    capability: resolved.capability,
+    mode: resolved.mode,
+    requestedAlias: resolved.requested.trim().startsWith("llm/"),
+    hasImages: hasImages(extra.messages),
+    allowLegacyMaxTokens: extra.allowLegacyMaxTokens,
+    responsesAvailable: canUseResponses(),
+  });
+  // A call only Responses can serve (llm/quality with tools, reasoning max) goes there; the rest stays on Chat Completions.
+  if (call.protocol === "responses") resolved.model = responsesLanguageModel(resolved.requested);
+  return { resolved, settings: call.settings, context: resultContext(resolved, call.warnings, call.protocol) };
 }
 
 async function resolveEmbeddingModel(
@@ -173,80 +243,77 @@ async function resolveEmbeddingModel(
   return model ?? provider.embeddingModel("text-embedding-3-small");
 }
 
-async function chat(options: {
+type AiChatOptions = AiCommonOptions & {
   model?: AiTextModel;
   system?: string;
   messages: AiMessage[];
-  tools?: AiTools;
-  temperature?: number;
-  maxTokens?: number;
-  /** Response format — e.g. { type: "json_object" } for JSON mode */
-  responseFormat?: { type: string };
-}): Promise<AiChatResult> {
+};
+
+/**
+ * One answer. Takes the common options (maxOutputTokens, reasoningEffort, responseFormat, abortSignal, tools,
+ * maxSteps, temperature; maxTokens kept with its earlier meaning) and returns the common result. Failures throw
+ * GencowAIError (code, stage, stateChanged, retryable, nextAction); an option the model cannot serve fails before
+ * any request.
+ */
+async function chat(options: AiChatOptions): Promise<AiChatResult> {
   try {
-    const resolvedModel = await resolveModel(options.model);
-    const result = (await aiGenerateText({
-      model: resolvedModel,
+    const { resolved, settings, context } = await prepareText("ai.chat()", options.model, options, {
+      messages: options.messages,
+      allowLegacyMaxTokens: true,
+    });
+    const raw = await chatGenerate({
+      model: resolved.model,
       system: options.system,
       messages: toModelMessages(options.messages),
-      tools: options.tools,
-      ...(options.temperature !== undefined && { temperature: options.temperature }),
-      ...(options.maxTokens !== undefined && { maxTokens: options.maxTokens }),
-      // responseFormat → providerOptions (OpenAI JSON mode)
-      ...(options.responseFormat?.type === "json_object" && {
-        providerOptions: {
-          openai: { response_format: { type: "json_object" } },
-        },
-      }),
-    } as Parameters<typeof aiGenerateText>[0])) as AiGenerateTextRawResult;
-
-    const usage = result.usage;
-    return {
-      text: result.text,
-      usage: {
-        promptTokens: usage.inputTokens ?? 0,
-        completionTokens: usage.outputTokens ?? 0,
-        totalTokens: usage.totalTokens ?? 0,
-      },
-      // 배포 사용량은 별도로 집계되어 이 호환 필드에 표시되지 않습니다.
-      // 로컬 direct 호출은 Gencow 크레딧을 사용하지 않습니다.
-      creditsCharged: 0,
-      model: (resolvedModel as { modelId?: string }).modelId ?? "llm/economy",
-    };
+      ...settings,
+    } as Parameters<typeof aiGenerateText>[0]);
+    return buildTextResult(raw, context);
   } catch (err: unknown) {
-    return wrapProxyError(err);
+    return throwAsGencowAIError(err);
   }
 }
+
+type AiStreamTextOptions = Parameters<typeof aiStreamText>[0];
 
 /**
  * Streams with the configured language model. Local direct mode supports
  * streaming; a deployed provider must advertise streaming or the request is
  * rejected with HTTP 400 before a stream is opened.
+ * A failure while streaming ends `textStream` with a GencowAIError (code, stage, stateChanged, retryable,
+ * nextAction) and rejects the result promises with it; `onError` is still called. `completion` resolves with the
+ * common AI result (credits charged, warnings, request id).
  */
-export async function gencowStreamText(options: Parameters<typeof aiStreamText>[0]): Promise<AiStreamResult> {
+export async function gencowStreamText(options: AiStreamTextOptions): Promise<AiStreamResult> {
   try {
-    return aiStreamText(options) as AiStreamResult;
+    const modelId =
+      typeof options.model === "string" ? options.model : ((options.model as { modelId?: string }).modelId ?? "custom");
+    const mode = getProviderState().proxyUrl ? "cloud" : "local";
+    return streamWithFailures(options, { model: modelId, effectiveModel: modelId, warnings: [], mode, protocol: "chat_completions" });
   } catch (err: unknown) {
-    return wrapProxyError(err);
+    return throwAsGencowAIError(err);
   }
 }
 
 /**
- * 스트리밍 응답
+ * 스트리밍 응답. Takes the common options. A failure while streaming ends `textStream` with a GencowAIError and
+ * rejects the result promises (`text`, `finishReason`, `completion`, ...) with it.
  */
-async function stream(options: {
-  model?: AiTextModel;
-  system?: string;
-  messages: AiMessage[];
-}): Promise<AiStreamResult> {
+async function stream(options: AiChatOptions): Promise<AiStreamResult> {
   try {
-    return aiStreamText({
-      model: await resolveModel(options.model),
-      system: options.system,
-      messages: toModelMessages(options.messages),
-    }) as AiStreamResult;
+    const { resolved, settings, context } = await prepareText("ai.stream()", options.model, options, {
+      messages: options.messages,
+    });
+    return streamWithFailures(
+      {
+        model: resolved.model,
+        system: options.system,
+        messages: toModelMessages(options.messages),
+        ...settings,
+      } as AiStreamTextOptions,
+      context,
+    );
   } catch (err: unknown) {
-    return wrapProxyError(err);
+    return throwAsGencowAIError(err);
   }
 }
 
@@ -284,8 +351,11 @@ async function embedManyTexts(texts: string[], model?: AiEmbeddingModel): Promis
 }
 
 /**
- * Rerank with `Cohere-rerank-v4.0-fast` or `Cohere-rerank-v4.0-pro`.
- * `providerPreference` accepts `auto` or `azure_cohere`; `gpt_fallback` is
+ * Rerank with `Cohere-rerank-v5.0-fast` (the default) or `Cohere-rerank-v5.0-pro`.
+ * The earlier `Cohere-rerank-v4.0-fast` / `Cohere-rerank-v4.0-pro` names are
+ * still accepted and run the Rerank 5 model of the same tier.
+ * `providerPreference` accepts `auto` or `cohere` (`azure_cohere` is an older
+ * name for the same route); `gpt_fallback` is
  * rejected with HTTP 400 `AI_RERANK_PROVIDER_UNSUPPORTED` rather than silently
  * substituting a chat model. A provider mismatch returns HTTP 503
  * `AI_RERANK_PROVIDER_UNAVAILABLE`; route/admission failures retain their own
@@ -298,8 +368,8 @@ async function rerank(options: {
   query: string;
   documents: AiRerankDocument[];
   topK?: number;
-  model?: "Cohere-rerank-v4.0-fast" | "Cohere-rerank-v4.0-pro";
-  providerPreference?: "auto" | "azure_cohere" | "gpt_fallback";
+  model?: AiRerankModel;
+  providerPreference?: "auto" | "cohere" | "azure_cohere" | "gpt_fallback";
   truncation?: "auto" | "none";
 }): Promise<AiRerankResponse> {
   try {
@@ -309,7 +379,8 @@ async function rerank(options: {
       throw new Error("ai.rerank() requires the Gencow AI proxy route.");
     }
     const url = `${state.proxyUrl.replace(/\/+$/, "")}/rerank`;
-    const response = await state.fetch(url, {
+    const response = await state
+      .fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -323,33 +394,28 @@ async function rerank(options: {
         providerPreference: options.providerPreference ?? "auto",
         truncation: options.truncation ?? "auto",
       }),
-    });
+    })
+      .catch((cause: unknown) => {
+        throw gencowAINetworkError(cause, "ai.rerank()");
+      });
+    // The failure carries the Gateway's diagnosis, so ai.withRetry() resends it only when it is retryable.
+    if (!response.ok) throw await gencowAIErrorFromResponse(response, "ai.rerank()");
     const body = (await response.json().catch(() => ({}))) as {
       model?: string;
       provider?: string;
       results?: AiRerankResult[];
       usage?: AiRerankResponse["usage"];
       _gencow?: {
+        provider?: string;
         creditsCharged?: number;
         fallbackUsed?: boolean;
         fallbackReason?: string;
       };
-      error?: { message?: string; code?: string };
     };
-    if (!response.ok) {
-      const error = new Error(
-        body.error?.message ?? `ai.rerank() failed with HTTP ${response.status}`,
-      ) as Error & {
-        status?: number;
-        code?: string;
-      };
-      error.status = response.status;
-      error.code = body.error?.code;
-      throw error;
-    }
     return {
-      model: body.model ?? options.model ?? "Cohere-rerank-v4.0-fast",
-      provider: body.provider ?? "unknown",
+      model: body.model ?? options.model ?? DEFAULT_RERANK_MODEL,
+      // The hosted gateway reports the provider under `_gencow`.
+      provider: body._gencow?.provider ?? body.provider ?? "unknown",
       results: Array.isArray(body.results) ? body.results : [],
       usage: body.usage ?? {
         inputTokens: 0,
@@ -366,30 +432,42 @@ async function rerank(options: {
   }
 }
 
+type AiObjectOptions<SCHEMA> = Pick<AiCommonOptions, "maxOutputTokens" | "reasoningEffort" | "abortSignal" | "temperature"> & {
+  model?: AiTextModel;
+  schema: SCHEMA;
+  system?: string;
+} & ({ prompt: string; messages?: never } | { messages: AiMessage[]; prompt?: never });
+
 /**
- * 구조화 출력 — 스키마에 맞는 JSON 객체 생성
+ * 구조화 출력 — 스키마에 맞는 JSON 객체 생성. `prompt` or `messages` (images allowed). Adds `gencow` (the common
+ * AI result) to the AI SDK result; failures throw GencowAIError.
  */
-async function generateObject<SCHEMA extends FlexibleSchema<unknown>>(options: {
-  model?: AiTextModel;
-  schema: SCHEMA;
-  prompt: string;
-  system?: string;
-}): Promise<GenerateObjectResult<InferSchema<SCHEMA>>>;
-async function generateObject<SCHEMA extends FlexibleSchema<unknown>>(options: {
-  model?: AiTextModel;
-  schema: SCHEMA;
-  prompt: string;
-  system?: string;
-}): Promise<GenerateObjectResult<InferSchema<SCHEMA>>> {
+async function generateObject<SCHEMA extends FlexibleSchema<unknown>>(
+  options: AiObjectOptions<SCHEMA>,
+): Promise<GenerateObjectResult<InferSchema<SCHEMA>> & { gencow: AiTextResult }> {
   try {
-    return (await aiGenerateObject({
-      model: await resolveModel(options.model),
+    const { resolved, settings, context } = await prepareText("ai.generateObject()", options.model, options, {
+      messages: options.messages,
+    });
+    const result = (await aiGenerateObject({
+      model: resolved.model,
       schema: options.schema,
-      prompt: options.prompt,
       system: options.system,
-    })) as GenerateObjectResult<InferSchema<SCHEMA>>;
+      ...(options.messages ? { messages: toModelMessages(options.messages) } : { prompt: options.prompt }),
+      ...settings,
+    } as Parameters<typeof aiGenerateObject>[0])) as GenerateObjectResult<InferSchema<SCHEMA>>;
+    const gencow = buildTextResult(
+      {
+        text: JSON.stringify(result.object),
+        finishReason: result.finishReason,
+        usage: result.usage,
+        providerMetadata: result.providerMetadata as RawTextResult["providerMetadata"],
+      },
+      context,
+    );
+    return Object.assign(result, { gencow });
   } catch (err: unknown) {
-    return wrapProxyError(err);
+    return throwAsGencowAIError(err);
   }
 }
 
@@ -417,7 +495,12 @@ async function extractText(options: VisionExtractTextInput): Promise<VisionExtra
   const output = options.output ?? "plain";
   const result = await chat({
     model: options.model,
-    maxTokens: options.maxTokens ?? 4000,
+    // The 4000 default applies only when the app set no cap.
+    ...(options.maxOutputTokens !== undefined
+      ? { maxOutputTokens: options.maxOutputTokens, ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}) }
+      : { maxTokens: options.maxTokens ?? 4000 }),
+    ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
+    ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     temperature: 0,
     ...(output === "json" ? { responseFormat: { type: "json_object" } } : {}),
     messages: [
@@ -447,37 +530,39 @@ async function extractText(options: VisionExtractTextInput): Promise<VisionExtra
   }
 
   return {
-    text: result.text,
+    ...result,
+    // temperature 0 is this function's own default, not the app's choice: no warning when a model drops it.
+    warnings: result.warnings.filter((warning) => warning.param !== "temperature"),
     ...(output === "markdown" ? { markdown: result.text } : {}),
     ...(output === "json" ? { json } : {}),
-    usage: result.usage,
-    creditsCharged: result.creditsCharged,
-    model: result.model,
   };
 }
 
 /**
  * Agent Loop — 도구 호출 → 결과 → 판단 → 도구 호출… 반복
  *
- * Vercel AI SDK의 maxSteps를 활용하여 에이전트 루프 구현.
+ * `maxSteps` (default 5) is kept as the public option name and maps to AI SDK v6
+ * `stopWhen: stepCountIs(maxSteps)`.
  * 에이전트가 목표 달성까지 자동으로 도구를 반복 호출합니다.
  */
-async function agent(options: {
-  model?: AiTextModel;
-  system?: string;
-  messages: AiMessage[];
-  tools: AiTools;
-  maxSteps?: number;
-  onStepFinish?: (step: unknown) => void | Promise<void>;
-}): Promise<AiAgentResult> {
+async function agent(
+  options: Omit<AiCommonOptions, "tools"> & {
+    model?: AiTextModel;
+    system?: string;
+    messages: AiMessage[];
+    tools: AiTools;
+    onStepFinish?: (step: unknown) => void | Promise<void>;
+  },
+): Promise<AiAgentResult> {
   try {
-    const resolvedModel = await resolveModel(options.model);
+    const { resolved, settings, context } = await prepareText("ai.agent()", options.model, options, {
+      messages: options.messages,
+    });
     const result = (await aiGenerateText({
-      model: resolvedModel,
+      model: resolved.model,
       system: options.system,
       messages: toModelMessages(options.messages),
-      tools: options.tools,
-      maxSteps: options.maxSteps ?? 5,
+      ...settings,
       onStepFinish: options.onStepFinish,
     } as Parameters<typeof aiGenerateText>[0])) as AiGenerateTextRawResult;
 
@@ -487,17 +572,29 @@ async function agent(options: {
       toolCalls: result.toolCalls ?? [],
       toolResults: result.toolResults ?? [],
       usage: result.usage,
+      gencow: buildTextResult(
+        {
+          text: result.text,
+          finishReason: result.finishReason,
+          totalUsage: result.totalUsage,
+          steps: result.steps as RawTextResult["steps"],
+        },
+        context,
+      ),
     };
   } catch (err: unknown) {
-    return wrapProxyError(err);
+    return throwAsGencowAIError(err);
   }
 }
 
 /**
  * AI 호출 래핑 — 자동 재시도 + 폴백
  *
- * 429/500/503 에러 시 지수 백오프로 재시도하고,
- * 모든 재시도 실패 시 폴백 함수를 실행합니다.
+ * 오류가 재시도 가능하다고 표시한 경우에만 지수 백오프로 재시도합니다. Gencow 오류의 `retryable`
+ * (Gateway 진단 포함), AI SDK 오류(`APICallError`의 `isRetryable`, `RetryError`의 마지막 오류)를 따르고,
+ * 표시가 없으면 HTTP 408/429/5xx와 일시적 네트워크 오류만 재시도합니다. `retryable: false`인 오류
+ * (예: 과금됐을 수 있는 이미지 생성)는 다시 보내지 않습니다.
+ * 재시도하지 않거나 모두 실패하면 폴백 함수를 실행합니다.
  */
 async function withRetry<T>(
   fn: () => Promise<T>,
@@ -514,9 +611,7 @@ async function withRetry<T>(
     try {
       return await fn();
     } catch (error: unknown) {
-      const status = (error as Record<string, unknown>)?.status as number | undefined;
-      const code = (error as Record<string, unknown>)?.code as string | undefined;
-      const isRetryable = status === 429 || status === 500 || status === 503 || code === "ECONNRESET";
+      const isRetryable = isRetryableAIError(error);
 
       if (!isRetryable || attempt === maxRetries) {
         if (options?.fallbackFn) {
@@ -602,7 +697,7 @@ export const ai = {
     getSynthesisJob,
     waitForSynthesis,
   },
-  image,
+  image: { ...imageSync, ...imageJobs },
   vision: {
     extractText,
   },

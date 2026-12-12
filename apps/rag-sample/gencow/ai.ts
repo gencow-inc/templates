@@ -10,10 +10,18 @@ export {
   type GencowAIProvider,
   type GencowAIProviderSettings,
 } from "./ai-provider";
-export { wrapGencowAIError } from "./ai-errors";
+export { GencowEmbeddingResultError } from "./ai-embedding-result";
+export { GencowAIError, toGencowAIError, wrapGencowAIError } from "./ai-errors";
+export type { GencowAIErrorInit, GencowAIStateChanged } from "./ai-errors";
 export { gencowStreamText } from "./ai-facade";
+export { AI_MODEL_CATALOG_VERSION, resolveAiModelCapability, type AiModelCapability } from "./ai-model-catalog";
 export type {
   AiChatResult,
+  AiCommonOptions,
+  AiResponseFormat,
+  AiStreamResult,
+  AiTextResult,
+  AiWarning,
   AiFilePart,
   AiImagePart,
   AiMessage,
@@ -44,6 +52,18 @@ export type {
   AiImageGenerateOptions,
   AiGeneratedImage,
   AiImageGenerateResult,
+  AiReferenceImage,
 } from "./ai-image";
+export { GencowAIImageError } from "./ai-image";
+
+export { GencowAIImageJobError } from "./ai-image-jobs";
+export type {
+  AiImageJob,
+  AiImageJobStatus,
+  AiImageJobResult,
+  AiImageStartOptions,
+  AiImageWaitOptions,
+  AiImageDiagnostic,
+} from "./ai-image-jobs";
 
 export { ai } from "./ai-facade";
